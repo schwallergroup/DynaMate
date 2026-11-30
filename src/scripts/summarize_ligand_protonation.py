@@ -4,7 +4,7 @@ Summarizes the ligand protonation records (*_protonation.json) of many DynaMate 
 Usage:
     python -m src.scripts.summarize_ligand_protonation <runs_dir> [--csv out.csv]
 
-Reports, over all runs: agreement between Dimorphite-DL and pkasolver, ambiguous states, bond-order source,
+Reports, over all runs: agreement between Dimorphite-DL and Open Babel, ambiguous states, bond-order source,
 how often the agent changed the default state, and the manual overrides (states predicted by neither tool)
 that should be reviewed by hand.
 """
@@ -30,7 +30,7 @@ def collect(runs_dir: Path) -> list[dict]:
             "bond_order_source": record["bond_order_source"],
             "comparison": record["comparison"],
             "ambiguous": record["ambiguous"],
-            "pkasolver_error": record["pkasolver"].get("error") or "",
+            "openbabel_error": record.get("openbabel", {}).get("error") or "",
             "default_smiles": default["smiles"],
             "default_charge": default["net_charge"],
             "selected_smiles": selected["smiles"],

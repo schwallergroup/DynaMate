@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import shlex
 import shutil
 import subprocess
@@ -23,6 +24,35 @@ GENERIC_LIGAND_CODES = {"UNL", "UNK", "LIG", "MOL", "XXX", "DRG", "INH"}
 MAX_NEARBY_STATES = 10
 # Max correction (e) accepted when making the ligand total charge an integer
 MAX_CHARGE_CORRECTION = 0.01
+# Atoms whose hydrogens/charge differ between candidates and are at most this many bonds apart form one site
+# (2 groups the atoms of a carboxylate O-C-O, amidine N-C-N, imidazole N-C-N, phosphate O-P-O, tetrazole)
+SITE_MAX_BOND_DISTANCE = 2
+# |pKa - pH| below which a site is reported as a mixed population
+MIXED_POPULATION_PKA_WINDOW = 1.0
+# A literature reference must look like a DOI or a citation with a year; placeholders are not references
+LITERATURE_REFERENCE_PATTERN = re.compile(r"10\.\d{4,9}/\S+|\b(19|20)\d{2}\b")
+
+# Ionisable groups, as SMARTS of the NEUTRAL form, with typical pKa values shown to the agent as starting points.
+# The first group whose match contains an atom of a site labels the site (order: most specific first).
+IONISABLE_GROUPS = [
+    ("phosphate/phosphonate OH", "[PX4](=O)[OX2H1]", "~1-2 (1st), ~6-7 (2nd)"),
+    ("sulfonic acid", "[SX4](=O)(=O)[OX2H1]", "< 1"),
+    ("carboxylic acid", "[CX3](=O)[OX2H1]", "~4-5"),
+    ("acyl sulfonamide NH", "[CX3](=O)[NX3H1][SX4](=O)=O", "~4-5"),
+    ("tetrazole", "c1nnnn1", "~4.5-5"),
+    ("hydroxamic acid", "[CX3](=O)[NX3][OX2H1]", "~9"),
+    ("imide NH", "[CX3](=O)[NX3H1][CX3](=O)", "~9-10"),
+    ("sulfonamide NH", "[NX3;H1,H2][SX4](=O)=O", "~10 (~6-8 for N-aryl/N-heteroaryl)"),
+    ("phenol", "[OX2H1]c", "~10 (~7-9 with electron-withdrawing ring substituents)"),
+    ("thiol", "[SX2H1]", "~8-10"),
+    ("guanidine", "[NX3][CX3](=[NX2])[NX3]", "~12-13 (of the protonated form)"),
+    ("amidine", "[NX3][CX3]=[NX2]", "~11-12 (of the protonated form)"),
+    ("imidazole N", "[nX2;r5]:c:[nX3;r5]", "~6-7 (of the protonated form)"),
+    ("pyridine-like aromatic N", "[nX2;r6]", "~5 (higher with amino substituents, e.g. 2-aminopyridine ~7)"),
+    ("aniline N", "[NX3;!$(N-C=[O,N,S]);!$(N-S=O);!$(N-[#7,#8])]-c", "~4-5 (of the protonated form)"),
+    ("aliphatic amine N", "[NX3;!$(N-a);!$(N-C=[O,N,S]);!$(N-S=O);!$(N-[#7,#8]);!$(N-C#N)]",
+     "~10-11 (of the protonated form; ~9-9.5 benzylic, ~7.5-8.5 with an oxygen 2 bonds away e.g. morpholine, lower with fluorines)"),
+]
 
 
 class LigandProtonationError(ValueError):
@@ -129,34 +159,34 @@ def dimorphite_states(smiles: str, ph: float) -> tuple[str, list[str]]:
     return states[0], list(nearby_states)[:MAX_NEARBY_STATES]
 
 
-def pkasolver_state(smiles: str, ph: float) -> dict:
-    """
-    State at pH predicted by pkasolver. pkasolver predicts the pKa of each sequential (de)protonation step;
-    sorted by pKa, the deprotonated form of step i is the protonated form of step i+1. The state at pH is the
-    deprotonated form of the last step with pKa < pH, or the protonated form of the first step if all pKa > pH.
-    Returns {"available", "smiles", "pka_values", "error"}; pkasolver is optional and never stops the pipeline.
-    """
-    try:
-        from pkasolver.query import calculate_microstate_pka_values
-    except Exception as e:
-        logger.warning(f"pkasolver is not available, only Dimorphite-DL is used: {e}")
-        return {"available": False, "smiles": None, "pka_values": [], "error": f"pkasolver not available: {e}"}
+def _openbabel_at_ph(smiles: str, ph: float) -> str:
+    run = subprocess.run(["obabel", f"-:{smiles}", "-osmi", "-p", f"{ph:g}"], capture_output=True, text=True, timeout=60)
+    output = run.stdout.split()
+    if run.returncode != 0 or not output:
+        raise RuntimeError(f"obabel -p {ph:g} failed: {run.stderr.strip() or run.stdout.strip()}")
+    return output[0]
 
+
+def openbabel_state(smiles: str, ph: float) -> dict:
+    """
+    State at pH predicted by Open Babel (obabel -p): rule-based, each ionisable group is (de)protonated according to the
+    pKa of its SMARTS pattern in Open Babel's phmodel.txt, independently of the rest of the molecule (a crude but
+    independent second opinion). The states at pH - 1 and pH + 1 are also computed:
+    if they differ from the state at pH, a group has a tabulated pKa within 1 unit of the pH.
+    Returns {"available", "smiles", "states_ph_minus_1_plus_1", "ambiguous", "error"}; never stops the pipeline.
+    """
+    if shutil.which("obabel") is None:
+        logger.warning("Open Babel (obabel) is not available for the protonation comparison")
+        return {"available": False, "smiles": None, "states_ph_minus_1_plus_1": [], "ambiguous": False, "error": "obabel not found"}
     try:
-        steps = calculate_microstate_pka_values(Chem.MolFromSmiles(smiles))
-        steps = sorted(steps, key=lambda step: step.pka)
-        pka_values = [round(float(step.pka), 2) for step in steps]
-        if not steps:
-            state_smiles = smiles
-        else:
-            below = [step for step in steps if step.pka < ph]
-            state_mol = below[-1].deprotonated_mol if below else steps[0].protonated_mol
-            state_smiles = Chem.MolToSmiles(Chem.RemoveHs(state_mol))
-        logger.info(f"pkasolver: pKa values {pka_values}, state at pH {ph}: {state_smiles}")
-        return {"available": True, "smiles": state_smiles, "pka_values": pka_values, "error": None}
+        state = _openbabel_at_ph(smiles, ph)
+        around = [_openbabel_at_ph(smiles, ph - 1.0), _openbabel_at_ph(smiles, ph + 1.0)]
+        ambiguous = any(canonical_smiles(s) != canonical_smiles(state) for s in around)
+        logger.info(f"Open Babel: state at pH {ph}: {state}; states at pH {ph - 1:g} and {ph + 1:g}: {around}")
+        return {"available": True, "smiles": state, "states_ph_minus_1_plus_1": around, "ambiguous": ambiguous, "error": None}
     except Exception as e:
-        logger.warning(f"pkasolver failed for {smiles}: {type(e).__name__}: {e}")
-        return {"available": True, "smiles": None, "pka_values": [], "error": f"{type(e).__name__}: {e}"}
+        logger.warning(f"Open Babel protonation failed for {smiles}: {type(e).__name__}: {e}")
+        return {"available": True, "smiles": None, "states_ph_minus_1_plus_1": [], "ambiguous": False, "error": f"{type(e).__name__}: {e}"}
 
 
 # ---------------------------------------------------------------- build ligand files from a state
@@ -235,26 +265,234 @@ def _store_file_hashes(sandbox_dir: str, output_prefix: str, record: dict) -> No
     }
 
 
+# ---------------------------------------------------------------- protonation sites
+
+def _map_to_reference(reference: Chem.Mol, smiles: str) -> tuple[Chem.Mol, tuple[int, ...]] | None:
+    """
+    Maps the heavy atoms of a candidate state onto the neutral reference molecule. Charges, hydrogens and bond orders are
+    ignored (generic bonds), so that all protonation states/tautomers of the same molecule match.
+    Returns (candidate mol, match) with match[reference atom index] = candidate atom index, or None.
+    """
+    mol = Chem.MolFromSmiles(smiles)
+    if mol is None or mol.GetNumAtoms() != reference.GetNumAtoms():
+        return None
+    query = Chem.RWMol(reference)
+    for atom in query.GetAtoms():
+        atom.SetFormalCharge(0)
+    params = Chem.AdjustQueryParameters.NoAdjustments()
+    params.makeBondsGeneric = True
+    match = mol.GetSubstructMatch(Chem.AdjustQueryProperties(query.GetMol(), params))
+    if len(match) != reference.GetNumAtoms():
+        return None
+    return mol, match
+
+
+def _label_site(reference: Chem.Mol, atoms: list[int]) -> tuple[str, str]:
+    """Functional group (label, typical pKa) of a site, from the first IONISABLE_GROUPS pattern matching one of its atoms."""
+    for label, smarts, typical_pka in IONISABLE_GROUPS:
+        for match in reference.GetSubstructMatches(Chem.MolFromSmarts(smarts)):
+            if set(match) & set(atoms):
+                return label, typical_pka
+    elements = "/".join(sorted({reference.GetAtomWithIdx(i).GetSymbol() for i in atoms}))
+    return f"ionisable {elements} (group not recognised)", "unknown: estimate from chemical knowledge"
+
+
+def compute_protonation_sites(neutral_smiles: str, candidates: list[dict]) -> list[dict] | None:
+    """
+    Sites where the candidate states differ: heavy atoms whose number of hydrogens or formal charge is not the same in all
+    candidates, grouped when at most SITE_MAX_BOND_DISTANCE bonds apart (e.g. the two O of a carboxylate).
+    For each site and candidate the total number of hydrogens and the charge on the site atoms are given; a site with
+    several hydrogen counts ("h_levels") is a (de)protonation site, a site with a single hydrogen count is a tautomer site.
+    Site ids are the element and 1-based index (in neutral_smiles) of the first atom of the site, e.g. "O24", "N12".
+    Returns None if a candidate cannot be mapped onto the neutral molecule.
+    """
+    reference = Chem.MolFromSmiles(neutral_smiles)
+    if reference is None or len(candidates) < 2:
+        return [] if reference is not None else None
+
+    mapped = {}
+    for candidate in candidates:
+        result = _map_to_reference(reference, candidate["smiles"])
+        if result is None:
+            logger.warning(f"Candidate {candidate['id']} could not be mapped onto {neutral_smiles}: no protonation site analysis")
+            return None
+        mapped[candidate["id"]] = result
+
+    def atom_state(cid: str, ref_idx: int) -> tuple[int, int]:
+        mol, match = mapped[cid]
+        atom = mol.GetAtomWithIdx(match[ref_idx])
+        return atom.GetTotalNumHs(), atom.GetFormalCharge()
+
+    varying = [i for i in range(reference.GetNumAtoms()) if len({atom_state(cid, i) for cid in mapped}) > 1]
+
+    # group the varying atoms that are close to each other (union-find)
+    distances = Chem.GetDistanceMatrix(reference)
+    parent = {i: i for i in varying}
+
+    def find(i):
+        while parent[i] != i:
+            i = parent[i]
+        return i
+
+    for a in varying:
+        for b in varying:
+            if a < b and distances[a][b] <= SITE_MAX_BOND_DISTANCE:
+                parent[find(b)] = find(a)
+    groups = defaultdict(list)
+    for i in varying:
+        groups[find(i)].append(i)
+
+    sites = []
+    for atoms in sorted(groups.values(), key=min):
+        h_by_candidate = {cid: sum(atom_state(cid, i)[0] for i in atoms) for cid in mapped}
+        charge_by_candidate = {cid: sum(atom_state(cid, i)[1] for i in atoms) for cid in mapped}
+        label, typical_pka = _label_site(reference, atoms)
+        environment = {j for i in atoms for j in range(reference.GetNumAtoms()) if distances[i][j] <= 2}
+        first = reference.GetAtomWithIdx(min(atoms))
+        sites.append({
+            "id": f"{first.GetSymbol()}{first.GetIdx() + 1}",
+            "atoms": atoms,
+            "label": label,
+            "typical_pka": typical_pka,
+            "environment": Chem.MolFragmentToSmiles(reference, atomsToUse=sorted(environment)),
+            "h_levels": sorted(set(h_by_candidate.values())),
+            "h_by_candidate": h_by_candidate,
+            "charge_by_candidate": charge_by_candidate,
+        })
+    return sites
+
+
+def _format_sites(sites: list[dict] | None, candidate_ids: list[str]) -> list[str]:
+    if sites is None:
+        return ["Protonation sites: the candidates could not be compared atom by atom; compare their SMILES."]
+    if not sites:
+        return []
+    lines = ["Sites where the candidate states differ (site id: group, typical pKa, local structure | per candidate: H on the site atoms, charge):"]
+    for site in sites:
+        kind = "" if len(site["h_levels"]) > 1 else " [same number of H in all candidates: tautomers, no pKa needed]"
+        per_candidate = ", ".join(
+            f"{cid}: {site['h_by_candidate'][cid]}H {site['charge_by_candidate'][cid]:+d}" for cid in candidate_ids if cid in site["h_by_candidate"]
+        )
+        lines.append(f"  {site['id']}: {site['label']}, typical pKa {site['typical_pka']}, local structure {site['environment']}{kind} | {per_candidate}")
+    return lines
+
+
+def _evaluate_pka_estimates(sites: list[dict], estimates: list[dict] | None, ph: float) -> tuple[dict, list[dict], list[str]]:
+    """
+    Checks the agent's pKa estimates (one value per (de)protonation step of each protonation site, i.e. len(h_levels) - 1 values)
+    and predicts the number of hydrogens of each site at the pH: lowest level + number of pKa values above the pH.
+    Returns ({site id: predicted H}, evaluated estimates, errors).
+    """
+    protonation_sites = {s["id"]: s for s in sites if len(s["h_levels"]) > 1}
+    given = {}
+    errors = []
+    for estimate in estimates or []:
+        site_id = str(estimate.get("site", "")).strip()
+        if site_id not in protonation_sites:
+            errors.append(f"unknown site {site_id!r} (protonation sites: {sorted(protonation_sites)})")
+            continue
+        given[site_id] = estimate
+
+    predicted, evaluated = {}, []
+    for site_id, site in protonation_sites.items():
+        n_steps = len(site["h_levels"]) - 1
+        estimate = given.get(site_id)
+        if estimate is None:
+            errors.append(f"missing pKa estimate for site {site_id} ({site['label']}, {n_steps} value(s) needed)")
+            continue
+        try:
+            pkas = sorted(float(v) for v in estimate.get("pka_values", []))
+        except (TypeError, ValueError):
+            errors.append(f"site {site_id}: pka_values must be numbers")
+            continue
+        if len(pkas) != n_steps:
+            errors.append(f"site {site_id}: {len(pkas)} pKa value(s) given, {n_steps} needed (H levels {site['h_levels']})")
+            continue
+        if not str(estimate.get("justification", "")).strip():
+            errors.append(f"site {site_id}: a justification of the pKa estimate is required")
+            continue
+        predicted[site_id] = site["h_levels"][0] + sum(1 for pka in pkas if pka > ph)
+        evaluated.append({
+            "site": site_id,
+            "label": site["label"],
+            "pka_values": pkas,
+            "justification": str(estimate["justification"]).strip(),
+            # Henderson-Hasselbalch: fraction protonated for each step
+            "fraction_protonated": [round(1.0 / (1.0 + 10 ** (ph - pka)), 4) for pka in pkas],
+            "mixed_population": any(abs(pka - ph) < MIXED_POPULATION_PKA_WINDOW for pka in pkas),
+            "predicted_h": predicted[site_id],
+        })
+    return predicted, evaluated, errors
+
+
+def is_literature_reference(reference: str | None) -> bool:
+    """True if the reference looks like a DOI or a citation with a publication year."""
+    return bool(reference and LITERATURE_REFERENCE_PATTERN.search(reference))
+
+
+def agreed_state(record: dict) -> str | None:
+    """Candidate id predicted by both Dimorphite-DL and Open Babel, or None if they disagree (or only one was available)."""
+    return record["dimorphite"]["state"] if record.get("comparison") == "agree" else None
+
+
+def pending_decision_message(record: dict | None) -> str | None:
+    """Message if the protonation state still has to be decided by the agent (set_ligand_protonation), otherwise None."""
+    if record is None or not record.get("decision_required") or record.get("decision"):
+        return None
+    sites = [s["id"] for s in record.get("sites") or [] if len(s["h_levels"]) > 1]
+    return (
+        f"the protonation state of ligand {record['ligand_name']} has not been decided: Dimorphite-DL and Open Babel disagree or the state "
+        f"is ambiguous (comparison: {record['comparison']}, ambiguous: {record['ambiguous']}), and {record['selected']['id']} is only the "
+        "provisional Dimorphite-DL state. Call set_ligand_protonation with the candidate_id you choose (also to keep the provisional state), "
+        + (f"a pKa estimate for each protonation site ({', '.join(sites)}) " if sites else "")
+        + "and a rationale. "
+        + (f"Dimorphite-DL and Open Babel AGREE on {agreed_state(record)}: another state is only accepted with a literature reference "
+           "(DOI or citation with year) supporting it."
+           if agreed_state(record) else
+           "A missing literature reference is not a reason to keep the provisional state: decide from chemical knowledge.")
+    )
+
+
 def summarize_record(record: dict) -> str:
-    """Short text for the agent: chosen state, agreement between predictors, alternatives."""
+    """Short text for the agent: chosen state, agreement between predictors, alternatives, sites where they differ."""
     selected = record["selected"]
+    pending = pending_decision_message(record) is not None
+    candidate_ids = [c["id"] for c in record["candidates"]]
     lines = [
         f"Ligand {record['ligand_name']} protonation at pH {record['ph']} (bond orders from {record['bond_order_source']}): "
-        f"selected state {selected['id']} {selected['smiles']} (net charge {selected['net_charge']:+d}, source: {selected['source']}).",
-        f"Comparison Dimorphite-DL vs pkasolver: {record['comparison'].upper()}."
+        + ("PROVISIONAL (not decided yet) " if pending else "selected ")
+        + f"state {selected['id']} {selected['smiles']} (net charge {selected['net_charge']:+d}, source: {selected['source']}).",
+        f"Comparison Dimorphite-DL vs Open Babel: {record['comparison'].upper()}."
         + (" Ambiguous: several states are within 1 pKa unit of the pH." if record["ambiguous"] else ""),
         "Candidate states: " + "; ".join(
             f"{c['id']} {c['smiles']} (charge {c['net_charge']:+d}, from {', '.join(c['sources']) or 'agent'})" for c in record["candidates"]
         ),
     ]
-    if record["pkasolver"]["error"]:
-        lines.append(f"pkasolver: {record['pkasolver']['error']}")
-    if record["comparison"] in ("minor_disagreement", "major_disagreement") or record["ambiguous"]:
+    if record.get("openbabel", {}).get("error"):
+        lines.append(f"Open Babel: {record['openbabel']['error']}")
+    lines += _format_sites(record.get("sites"), candidate_ids)
+    if pending:
         lines.append(
-            "ACTION: the predictors disagree or the state is ambiguous. Look for literature evidence (search_papers) on the protonation "
-            "state of this ligand, then either keep the selected state or call set_ligand_protonation with a candidate_id (or a SMILES "
-            "and a reference) and a rationale. Do NOT edit the ligand files directly."
+            "ACTION REQUIRED (param_ligand refuses to run until this is done): Dimorphite-DL and Open Babel both use tabulated pKa values per "
+            "functional group (Open Babel ignores the effect of neighbouring groups; it does not deprotonate free phosphoric acid, but "
+            "does deprotonate phosphate esters), so neither is a reference and the provisional state may be wrong. "
+            "1) Look for literature evidence on the protonation state of this ligand (search_papers); if there is none, use chemical knowledge. "
+            "2) For each protonation site listed above, estimate the pKa of each (de)protonation step: start from the typical value and correct for "
+            "the neighbouring groups (electron-withdrawing groups, conjugation, nearby charges, intramolecular hydrogen bonds). "
+            "3) Choose the candidate whose sites are in the state that dominates at the pH (site protonated if its pKa > pH). "
+            "4) Call set_ligand_protonation with this candidate_id (even if it is the provisional state), the site_pka_estimates and a rationale; "
+            "the tool refuses a candidate that is inconsistent with your pKa estimates. Do NOT edit the ligand files directly."
         )
+        if agreed_state(record):
+            lines.append(
+                f"Dimorphite-DL and Open Babel AGREE on state {agreed_state(record)}; the ambiguity only comes from states within 1 pKa unit. "
+                f"Overriding two agreeing predictors requires literature evidence: set_ligand_protonation refuses any state other than "
+                f"{agreed_state(record)} unless 'reference' gives a DOI or a citation (with year) reporting the protonation state or the pKa "
+                f"of this ligand or a close analogue. Without such a reference, confirm {agreed_state(record)}."
+            )
+    if record.get("decision"):
+        decision = record["decision"]
+        lines.append(f"Decision: state {decision['candidate_id']} chosen by the agent ({decision['rationale']}).")
     return "\n".join(lines)
 
 
@@ -264,8 +502,8 @@ def protonate_ligand(sandbox_dir: str, ligand_pdb_file: str, output_prefix: str,
     """
     Protonates a ligand at the given pH while keeping its heavy-atom coordinates.
       1. Bond orders: from the PDB Chemical Component Dictionary entry of ligand_name, otherwise perceived by Open Babel from the pose.
-      2. Protonation state: Dimorphite-DL state at `ph` (applied by default) compared with the pkasolver state at `ph`.
-      3. All distinct states (Dimorphite-DL state and states within 1 pKa unit, pkasolver state) are stored as candidates
+      2. Protonation state: Dimorphite-DL state at `ph` (applied by default) compared with the Open Babel (obabel -p) state at `ph`.
+      3. All distinct states (Dimorphite-DL state and states within 1 pKa unit, Open Babel state) are stored as candidates
          in {output_prefix}_protonation.json, with the agreement between predictors.
       4. The selected state is put on the pose (build_ligand_from_smiles): writes {output_prefix}.sdf and {output_prefix}.pdb.
 
@@ -293,7 +531,7 @@ def protonate_ligand(sandbox_dir: str, ligand_pdb_file: str, output_prefix: str,
     # 2. Predictors, both starting from the neutral form
     neutral_smiles = neutralize_smiles(input_smiles)
     dimorphite_smiles, nearby_states = dimorphite_states(neutral_smiles, ph)
-    pkasolver_result = pkasolver_state(neutral_smiles, ph)
+    openbabel_result = openbabel_state(neutral_smiles, ph)
 
     # 3. Candidates (deduplicated on canonical SMILES)
     candidates: list[dict] = []
@@ -313,20 +551,21 @@ def protonate_ligand(sandbox_dir: str, ligand_pdb_file: str, output_prefix: str,
         return candidate_id
 
     dimorphite_id = add_candidate(dimorphite_smiles, "dimorphite")
-    pkasolver_id = add_candidate(pkasolver_result["smiles"], "pkasolver") if pkasolver_result["smiles"] else None
+    openbabel_id = add_candidate(openbabel_result["smiles"], "openbabel") if openbabel_result["smiles"] else None
     nearby_ids = [add_candidate(s, "dimorphite_nearby") for s in nearby_states]
 
+    # comparison Dimorphite-DL vs Open Babel (minor: same net charge, e.g. tautomer; major: different net charge)
     dimorphite_candidate = next(c for c in candidates if c["id"] == dimorphite_id)
-    if pkasolver_id is None:
+    if openbabel_id is None:
         comparison = "single_predictor"
-    elif pkasolver_id == dimorphite_id:
+    elif openbabel_id == dimorphite_id:
         comparison = "agree"
     else:
-        pkasolver_candidate = next(c for c in candidates if c["id"] == pkasolver_id)
-        same_charge = pkasolver_candidate["net_charge"] == dimorphite_candidate["net_charge"]
+        openbabel_candidate = next(c for c in candidates if c["id"] == openbabel_id)
+        same_charge = openbabel_candidate["net_charge"] == dimorphite_candidate["net_charge"]
         comparison = "minor_disagreement" if same_charge else "major_disagreement"
 
-    ambiguous = len({i for i in nearby_ids if i}) > 1 or any(abs(p - ph) < 1.0 for p in pkasolver_result["pka_values"])
+    ambiguous = len({i for i in nearby_ids if i}) > 1 or openbabel_result["ambiguous"]
 
     # 4. Apply the Dimorphite-DL state by default (raises LigandProtonationError if it does not fit the pose)
     build_ligand_from_smiles(sandbox_dir, ligand_pdb_file, dimorphite_smiles, output_prefix, ligand_name)
@@ -341,9 +580,14 @@ def protonate_ligand(sandbox_dir: str, ligand_pdb_file: str, output_prefix: str,
         "neutral_smiles": neutral_smiles,
         "candidates": candidates,
         "dimorphite": {"state": dimorphite_id, "nearby_states": [i for i in nearby_ids if i]},
-        "pkasolver": {**pkasolver_result, "state": pkasolver_id},
+        "openbabel": {**openbabel_result, "state": openbabel_id},
         "comparison": comparison,
         "ambiguous": ambiguous,
+        "sites": compute_protonation_sites(neutral_smiles, candidates),
+        # the agent must confirm or change the state (set_ligand_protonation) before param_ligand when the predictors
+        # disagree or the state is ambiguous
+        "decision_required": comparison in ("minor_disagreement", "major_disagreement") or ambiguous,
+        "decision": None,
         "selected": _selection(dimorphite_candidate, "dimorphite (default)", "Default: most probable Dimorphite-DL state at the simulation pH", None),
         "history": [],
         "manual_override": False,
@@ -355,12 +599,18 @@ def protonate_ligand(sandbox_dir: str, ligand_pdb_file: str, output_prefix: str,
 
 
 def set_ligand_protonation(sandbox_dir: str, ligand_file: str, rationale: str, candidate_id: str | None = None,
-                           smiles: str | None = None, reference: str | None = None) -> str:
+                           smiles: str | None = None, reference: str | None = None,
+                           site_pka_estimates: list[dict] | None = None) -> str:
     """
-    The only way for the agent to change the protonation state of a ligand. The new state is either one of the candidate
-    states of {prefix}_protonation.json (candidate_id) or a SMILES (e.g. from the literature, reference required if it is
-    not a candidate). The state is checked against the crystal pose, the ligand .sdf/.pdb are rebuilt, the decision is
-    logged in the provenance record and all files derived from the previous state are moved to a stale_protonation_* folder.
+    The only way for the agent to confirm or change the protonation state of a ligand. The state is either one of the
+    candidate states of {prefix}_protonation.json (candidate_id) or a SMILES (e.g. from the literature, reference required
+    if it is not a candidate).
+    If the candidates differ at protonation sites, site_pka_estimates ([{"site", "pka_values", "justification"}]) must give
+    the pKa of each (de)protonation step of each site; the state predicted from these pKa values at the pH must be the
+    chosen state, otherwise the call is refused.
+    Choosing the current state records the decision (required by param_ligand when the predictors disagree or the state is
+    ambiguous). Choosing another state rebuilds the ligand .sdf/.pdb, logs the decision in the provenance record and moves
+    all files derived from the previous state to a stale_protonation_* folder.
     """
     prefix = Path(ligand_file).stem
     record = load_record(sandbox_dir, prefix)
@@ -381,15 +631,80 @@ def set_ligand_protonation(sandbox_dir: str, ligand_file: str, rationale: str, c
         candidate = next((c for c in candidates if c["canonical"] == canonical), None)
         if candidate is None:
             if not reference or not reference.strip():
-                return ("Ligand protonation change refused: this state was not predicted by Dimorphite-DL or pkasolver, "
+                return ("Ligand protonation change refused: this state was not predicted by Dimorphite-DL or Open Babel, "
                         "a literature reference (DOI or citation) is required.")
             candidate = {"id": f"C{len(candidates) + 1}", "smiles": smiles, "canonical": canonical,
                          "net_charge": smiles_charge(smiles), "sources": []}
     else:
         return "Ligand protonation change refused: provide a candidate_id or a SMILES."
 
+    # Two agreeing predictors can only be overridden with literature support
+    agreed_id = agreed_state(record)
+    if agreed_id and candidate["id"] != agreed_id and not is_literature_reference(reference):
+        agreed = next(c for c in candidates if c["id"] == agreed_id)
+        logger.warning(f"Override of the agreeing predictors ({agreed_id}) by {candidate['id']} refused: no literature reference ({reference!r})")
+        return (
+            f"Ligand protonation change refused: Dimorphite-DL and Open Babel both predict state {agreed_id} {agreed['smiles']} "
+            f"(net charge {agreed['net_charge']:+d}) at pH {record['ph']}. Choosing another state ({candidate['id']}) requires a literature "
+            "reference (DOI or citation with year, given in 'reference') reporting the protonation state or the pKa of this ligand or a "
+            f"close analogue; chemical knowledge alone is not enough. Without such a reference, confirm {agreed_id} "
+            "(with site_pka_estimates consistent with it)."
+        )
+
+    # The chosen state must be the one predicted by the agent's pKa estimates at each protonation site
+    all_candidates = candidates + ([candidate] if candidate not in candidates else [])
+    sites = compute_protonation_sites(record["neutral_smiles"], all_candidates)
+    evaluated = []
+    if sites is None:
+        logger.warning("Protonation sites could not be computed, the pKa estimates are not checked")
+    else:
+        predicted, evaluated, errors = _evaluate_pka_estimates(sites, site_pka_estimates, record["ph"])
+        if errors:
+            return (
+                "Ligand protonation change refused: " + "; ".join(errors) + ". Give site_pka_estimates for every protonation site:\n"
+                + "\n".join(_format_sites(sites, [c["id"] for c in all_candidates]))
+            )
+        mismatches = [
+            f"site {site_id}: your pKa values {e['pka_values']} at pH {record['ph']} give {predicted[site_id]}H, "
+            f"{candidate['id']} has {next(s for s in sites if s['id'] == site_id)['h_by_candidate'][candidate['id']]}H"
+            for e in evaluated for site_id in [e["site"]]
+            if next(s for s in sites if s["id"] == site_id)["h_by_candidate"][candidate["id"]] != predicted[site_id]
+        ]
+        if mismatches:
+            consistent = [c["id"] for c in all_candidates
+                          if all(s["h_by_candidate"][c["id"]] == predicted[s["id"]] for s in sites if s["id"] in predicted)]
+            return (
+                f"Ligand protonation change refused: state {candidate['id']} is inconsistent with your pKa estimates ("
+                + "; ".join(mismatches) + "). "
+                + (f"Candidate(s) consistent with your estimates: {consistent}. " if consistent else
+                   "No candidate is consistent with your estimates: check them, or give the SMILES of the predicted state with a literature reference. ")
+                + "Either choose a consistent candidate or revise the pKa estimates."
+            )
+
+    decision = {
+        "candidate_id": candidate["id"],
+        "rationale": rationale.strip(),
+        "reference": reference,
+        "site_pka_estimates": evaluated,
+        "time": datetime.now().isoformat(timespec="seconds"),
+    }
+    mixed = [e["site"] for e in evaluated if e["mixed_population"]]
+    mixed_note = (f" Note: site(s) {', '.join(mixed)} have a pKa within {MIXED_POPULATION_PKA_WINDOW:g} unit of the pH, so the other "
+                  "state is also populated; report this uncertainty in your summary.") if mixed else ""
+
     if candidate["id"] == record["selected"]["id"]:
-        return f"State {candidate['id']} is already the selected state, nothing changed."
+        if record.get("decision") and record["decision"]["candidate_id"] == candidate["id"]:
+            return f"State {candidate['id']} is already the selected and confirmed state, nothing changed."
+        record["decision"] = decision
+        record["selected"]["rationale"] = rationale.strip()
+        record["selected"]["reference"] = reference
+        save_record(sandbox_dir, prefix, record)
+        logger.info(f"Ligand protonation state {candidate['id']} confirmed by the agent: {rationale} (pKa estimates: {evaluated})")
+        return (
+            f"Ligand protonation state {candidate['id']} {candidate['smiles']} (net charge {candidate['net_charge']:+d}) confirmed; "
+            f"the decision was logged in {record_path(sandbox_dir, prefix).name}. The ligand files are unchanged, you can run param_ligand."
+            + mixed_note
+        )
 
     try:
         build_ligand_from_smiles(sandbox_dir, record["pose_file"], candidate["smiles"], prefix, record["ligand_name"])
@@ -398,20 +713,24 @@ def set_ligand_protonation(sandbox_dir: str, ligand_file: str, rationale: str, c
 
     if candidate not in candidates:
         candidates.append(candidate)
+    if sites is not None:
+        record["sites"] = sites
     source = "literature" if not candidate["sources"] else ", ".join(candidate["sources"])
     record["history"].append(record["selected"])
     record["selected"] = _selection(candidate, f"agent: {source}", rationale.strip(), reference)
+    record["decision"] = decision
     record["manual_override"] = record["manual_override"] or not candidate["sources"]
     _store_file_hashes(sandbox_dir, prefix, record)
     moved = _move_stale_files(sandbox_dir, prefix, record["ligand_name"])
     save_record(sandbox_dir, prefix, record)
 
-    logger.info(f"Ligand protonation changed to {candidate['id']} {candidate['smiles']} by the agent: {rationale} (reference: {reference})")
+    logger.info(f"Ligand protonation changed to {candidate['id']} {candidate['smiles']} by the agent: {rationale} (reference: {reference}, pKa estimates: {evaluated})")
     return (
         f"Ligand protonation changed to {candidate['id']} {candidate['smiles']} (net charge {candidate['net_charge']:+d}). "
         f"{prefix}.sdf and {prefix}.pdb were rebuilt and the decision was logged in {record_path(sandbox_dir, prefix).name}. "
         + (f"Files derived from the previous state were moved to {moved}. " if moved else "")
         + "You must now run param_ligand, run_tleap_ligand and run_tleap_protein again, then the GROMACS steps."
+        + mixed_note
     )
 
 

@@ -199,18 +199,47 @@ You can optionally specify:
 --ligand <3-letter ligand code; omit for protein-only simulation>
 --temp <simulation temperature (K), default: chosen by the agent>
 --duration <simulation duration (ns), default: chosen by the agent>
+--replica <number of independent replicas, default: 1>
+--test <test run: 10 ps NVT/NPT without extension, no gmx_MMPBSA, no production extension>
+--mutation <revert engineered mutations of the crystal structure: you choose which ones (default: kept)>
+--mmpbsa <compute MM/PBSA and MM/GBSA binding free energies after the analysis, even if some convergence criteria are not met>
+--no-analysis-agent <the MDAgent interprets the results itself instead of the AnalysisAgent>
+--no-prompt <unattended run (batch or cluster jobs): no question is asked; needs --pdb-id and the API key in .env; extensions are declined, gmx_MMPBSA only runs with --mmpbsa, with --mutation the mutations are reverted except those clashing with the ligand>
 ```
+
+With `--replica N` (N > 1), the solvated and minimised system is shared and N independent replicas are run from NVT onwards, each starting from different random initial velocities, in `sandbox/<run>/replica_1` to `replica_N`. Every replica is equilibrated, run, analysed and (for protein-ligand systems) given its own gmx_MMPBSA calculation, and the replicas are compared. Replicas are run one after the other, so that each run uses the whole GPU. With a single replica (default), no sub-folder is created.
 
 ### Interactive workflow
 
 When `--pdb-id` is omitted, the PrepAgent will interactively ask you for a PDB ID and (optionally) a ligand code, validate your input, and confirm before proceeding. The agent may also ask clarifying questions about simulation parameters.
 
-After the MD pipeline completes, the MDAgent enters a chat mode where you can ask follow-up questions about the results (e.g. interpreting the RMSD plot). Press Enter on an empty line to finish the session.
+After the MD pipeline completes, the AnalysisAgent enters a chat mode where you can ask follow-up questions about the results (e.g. interpreting the RMSD plot). Press Enter on an empty line to finish the session. With `--no-analysis-agent`, the MDAgent does this itself.
 
 ### Pipeline overview
 
 1. **PrepAgent**: Fetches and prepares the PDB structure, identifies ligands, searches your literature (if `my_papers/` exists), and generates a simulation plan with parameters.
-2. **MDAgent**: Executes the full GROMACS/AMBER workflow: PDB preparation, ligand parameterization (if applicable), topology building with tleap, energy minimization, NVT/NPT equilibration, production MD (default 0.1 ns), and trajectory analysis (RMSD, RMSF, radius of gyration, hydrogen bonds). Results are saved to `analysis.txt`. If any step fails, the agent analyzes the error and retries with corrected inputs.
+2. **MDAgent**: Executes the full GROMACS/AMBER workflow: PDB preparation, ligand parameterization (if applicable), topology building with tleap, energy minimization, NVT/NPT equilibration, production MD (default 0.1 ns), and trajectory analysis (RMSD, RMSF, radius of gyration, hydrogen bonds) followed by quantitative convergence checks. If any step fails, the agent analyzes the error and retries with corrected inputs. At the end, it writes a summary of the run including its scientific choices (e.g. protonation states of the protein and ligand).
+3. **AnalysisAgent** (disable with `--no-analysis-agent`): interprets the results independently of the agent that ran the simulations. It starts from a fresh, compact digest of the result files (parameters, MDAgent summary and scientific choices, equilibration checks, stability indicators, convergence criteria, comparison between replicas, binding free energies) rather than the long execution history, writes `analysis.txt`, presents the results and answers your questions. It can only read result files, search the literature and write `analysis.txt`; it can suggest extending the production run or computing the binding free energy, which both require your confirmation. It adds no simulation time and only a few short LLM calls.
+
+### Engineered mutations
+
+Crystal structures often contain engineered mutations (`SEQADV ... ENGINEERED MUTATION` records), introduced for expression or crystallisation, but sometimes they are the system under study (e.g. a cavity mutant that creates the binding site). During PDB preparation, DynaMate lists them and, for each one, the distance between the reverted side chain and the ligand (a trial revert with PDBFixer), with warnings for clashes with the ligand (< 2.5 Å) and for cysteine, proline or glycine. By default, the crystal sequence is kept and the mutations are only reported. With `--mutation`, you choose which mutations to revert to the reference sequence (`all`, `none` or a selection); the side chains are rebuilt by PDBFixer and relaxed during energy minimisation. With `--mutation --test`, the mutations are reverted automatically without prompt, except those whose reverted side chain would clash with the ligand, which are kept. The decision is saved to `<pdb_id>_mutations.json` and reported in the final summary.
+
+### Stability indicators and convergence checks
+
+RMSD, RMSF, radius of gyration and hydrogen-bond plots are reported as *stability indicators*: they do not establish convergence. After the production run, `gromacs_analysis` also runs the following checks (`src/tools/convergence.py`, thresholds in `src/constants.py`), treating the first half of the production run as equilibration, and writes them to `convergence_checks.json`:
+
+* **Settling time** of the backbone RMSD and radius of gyration (`pymbar.timeseries.detect_equilibration`), which must fall before the halfway point; over the second half, the **statistical inefficiency and effective number of independent samples**, **block averages** and **linear drift** (at most 1 SD of the fluctuations, or a physically negligible absolute drift: 0.05 nm for the RMSD, 0.02 nm for the radius of gyration).
+* **C-alpha RMSF of the third vs the fourth quarter** (correlation and mean difference).
+* **Cosine content** of the first principal components of the C-alpha motion over the second half (values close to 1 indicate random diffusion; Hess, *Phys. Rev. E* 2002).
+* **Cluster analysis** (`gmx cluster`, gromos, backbone): whether new clusters keep appearing in the last quarter.
+* For protein-ligand systems, reported for information but not used as convergence criteria (a ligand can move to another pose than the docked one, or be flexible in the pocket): **ligand RMSD after fitting on the pocket backbone**, **ligand–pocket centre-of-mass distance** (settling, drift, displacement) and **occupancy of each protein–ligand hydrogen bond**. With replicas, the ligand RMSD and distance are also compared between replicas.
+
+With several replicas, the replicas are compared (`replica_comparison.json`): per-replica means and spread, Gelman–Rubin R̂ for each observable (ligand observables for information only), and correlation of the RMSF profiles. The agent is instructed to state the simulated time, to say that a single trajectory cannot show convergence, and to comment on convergence only when these checks allow it. The criteria are indications, not failures of the run: when some are not met, the agent tells you which ones and can suggest extending the production run (`extend_production`); the run is only extended if you agree when prompted (never in `--test` runs). The convergence checks run inside the `gromacs_analysis` tool, which the pipeline always runs after the production run.
+
+All GROMACS commands and their output (including the convergence checks and gmx_MMPBSA), as well as the messages of the tools, are also written to `run.log` in the run directory.
+
+With `--mmpbsa`, gmx_MMPBSA is added as a pipeline step after the analysis and is run even if some convergence criteria are not met; the agent and you are then told that the binding energy may not be reliable (`--mmpbsa` is ignored with `--test` and for protein-only systems). gmx_MMPBSA is not run in `--test` runs. It averages the binding energy from the later of the halfway point and the detected settling time; if some convergence criteria are not met, you are asked whether to run it on the last 50% anyway. The reported error is the standard error using the effective number of independent frames (consecutive frames are correlated), together with block averages and, with replicas, the spread between replicas.
 
 <p align="center">
   <img src="assets/MDAgent-Tools-workflow.png" alt="drawing" width="900"/>

@@ -23,50 +23,12 @@ fi
 # if no ions are present, update md.mdp such that Water_and_ions group is changed to Water only
 # if ligand, Protein Water becomes Protein_ligand Water
 if ! grep -q "Cl" index.ndx && ! grep -q "Na" index.ndx; then
-	md_file="md.mdp"
-    original="Protein Water_and_ions"
-	
-	if [ -n "$LIGNAME" ]; then
-		replacement="Protein_$LIGNAME Water"
-		if grep "Protein_$LIGNAME" index.ndx; then
-			echo "Protein_$LIGNAME already in index.ndx"
-		else
-			echo -e "1 | 13\nq" | $GMX make_ndx -f em.gro -n index.ndx -o index.ndx
-		fi
-	else
-		replacement="Protein Water"
-	fi
-
-	if grep "$original" "$md_file"; then
-		sed -i "s|$original|$replacement|" "$md_file"
-		echo "$replacement added successfully to tc-grps group in $md_file."
-	else
-		echo "tc-grps line was not found in $md_file."
-	fi
-else
-	echo "Ions present. Keeping Water_and_ions group."
-fi
-
-# if ions are present, but ligand exists, update md.mdp accordingly
-if grep -q "Cl" index.ndx || grep -q "Na" index.ndx; then
-    if [ -n "$LIGNAME" ]; then	
-        md_file="md.mdp" 
-
-        original="Protein Water_and_ions"
-        replacement="Protein_$LIGNAME Water_and_ions"
-        
-        if grep "Protein_$LIGNAME" index.ndx; then
-            echo "Protein_$LIGNAME already in index.ndx"
-        else
-            echo -e "1 | 13\nq" | $GMX make_ndx -f em.gro -n index.ndx -o index.ndx
-        fi
-
-        if grep "$original" "$md_file"; then
-            sed -i "s|$original|$replacement|" "$md_file"
-            echo "Protein_$LIGNAME added successfully to tc-grps group in $md_file."
-        else
-            echo "tc-grps line "Protein Water_and_ions" was not found in $md_file."
-        fi
+    echo "No ions present. Turning Water_and_ions group into Water in mdp files." >> $LOG_FILE 2>&1
+    if grep "Water_and_ions" md.mdp; then
+        sed -i "s|Water_and_ions|Water|g" md.mdp
+        echo "Water_and_ions replaced with Water in md.mdp" >> $LOG
+    else
+        echo "Water_and_ions line was not found in nvt.mdp." >> $LOG_FILE 2>&1
     fi
 fi
 

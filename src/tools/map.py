@@ -1,5 +1,5 @@
 from src.tools.amber_tools import run_tleap_protein, run_tleap_ligand
-from src.tools.gromacs_tools import gromacs_equil, gromacs_production, gromacs_analysis
+from src.tools.gromacs_tools import gromacs_equil, gromacs_production, gromacs_analysis, extend_production
 from src.tools.ligand_tools import param_ligand
 from src.tools.ligand_protonation import set_ligand_protonation
 from src.tools.pdb_tools import prepare_pdb_file_ligand, add_caps, protonate_protein, rename_histidines, fetch_and_save_pdb
@@ -25,13 +25,17 @@ TOOL_MAP = {
     "edit_file": lambda s, i: edit_file(i["path"], i["old_text"], i["new_text"], ligand_name=s.ligand_name),
     # Protein prep
     "fetch_and_save_pdb": lambda s, i: fetch_and_save_pdb(s.sandbox_dir, i["pdb_id"], i["output_pdb"]),
-    "prepare_pdb_file_ligand": lambda s, i: prepare_pdb_file_ligand(s.sandbox_dir, i["pdb_id"], i["ph"], i["ligand_name"]),
+    "prepare_pdb_file_ligand": lambda s, i: prepare_pdb_file_ligand(
+        s.sandbox_dir, i["pdb_id"], i["ph"], i["ligand_name"],
+        test=getattr(s, "test_mode", False), mutation=getattr(s, "mutation", False),
+    ),
     "add_caps": lambda s, i: add_caps(s.sandbox_dir, i["input_pdb"], i["pdb_id"]),
     "protonate_protein": lambda s, i: protonate_protein(s.sandbox_dir, i["input_pdb"], i["pdb_id"], i["ph"]),
     "rename_histidines": lambda s, i: rename_histidines(s.sandbox_dir, i["input_pdb"], i["pdb_id"]),
     # Ligand handling
     "set_ligand_protonation": lambda s, i: set_ligand_protonation(
-        s.sandbox_dir, i["ligand_file"], i["rationale"], candidate_id=i.get("candidate_id"), smiles=i.get("smiles"), reference=i.get("reference")
+        s.sandbox_dir, i["ligand_file"], i["rationale"], candidate_id=i.get("candidate_id"), smiles=i.get("smiles"), reference=i.get("reference"),
+        site_pka_estimates=i.get("site_pka_estimates"),
     ),
     "param_ligand": lambda s, i: param_ligand(s.sandbox_dir, i["ligand_files"] if isinstance(i["ligand_files"], list) else [i["ligand_files"]], i["ligand_name"]),
     # AMBER-related
@@ -40,16 +44,26 @@ TOOL_MAP = {
     # GROMACS-related
     "gromacs_equil": lambda s, i: gromacs_equil(
         s.sandbox_dir, i["input_gro"], i["md_temp"], ligand_name=i.get("ligand_name"), ligand_files=i.get("ligand_files"),
-        test=getattr(s, "test_mode", False), ionic_conc=getattr(s, "ionic_conc", 0.15),
+        test=getattr(s, "test_mode", False), ionic_conc=getattr(s, "ionic_conc", 0.15), n_replicas=getattr(s, "n_replicas", 1),
     ),
     "gromacs_production": lambda s, i: gromacs_production(
-        s.sandbox_dir, i["input_gro"], i["npt_cpt_file"], i["md_temp"], i["md_duration"], ligand_name=i.get("ligand_name")
+        s.sandbox_dir, i["input_gro"], i["npt_cpt_file"], i["md_temp"], i["md_duration"], ligand_name=i.get("ligand_name"),
+        n_replicas=getattr(s, "n_replicas", 1),
     ),
-    "gromacs_analysis": lambda s, i: gromacs_analysis(s.sandbox_dir, i["pdb_id"], i["input_xtc"], ligand_name=i.get("ligand_name")),
-    # MMPBSA-related
+    "gromacs_analysis": lambda s, i: gromacs_analysis(
+        s.sandbox_dir, i["pdb_id"], i["input_xtc"], ligand_name=i.get("ligand_name"), n_replicas=getattr(s, "n_replicas", 1),
+    ),
+    # the user is always prompted before extending (never in test mode)
+    "extend_production": lambda s, i: extend_production(
+        s.sandbox_dir, s.pdb_id, i["extension_ns"], i["reason"], ligand_name=s.ligand_name,
+        n_replicas=getattr(s, "n_replicas", 1), test=getattr(s, "test_mode", False),
+    ),
+    # MMPBSA-related (not run in test mode; the user is prompted if the production run is not converged)
     "run_gmxMMPBSA": lambda s, i: run_gmxMMPBSA(
-        s.sandbox_dir, i["pdb_id"], i["nsteps"], i["nstxout_compressed"], i["md_temp"],
-        ionic_conc=getattr(s, "ionic_conc", 0.15),
+        s.sandbox_dir, i["pdb_id"], i["md_temp"], ionic_conc=getattr(s, "ionic_conc", 0.15),
+        n_replicas=getattr(s, "n_replicas", 1), test=getattr(s, "test_mode", False),
+        # --mmpbsa: run even if some convergence criteria are not met (the user and the agent are told); otherwise ask the user
+        run_if_not_converged=True if getattr(s, "mmpbsa", False) else None,
     ),
     # # RAG tools
     "search_papers": lambda _, i: search_papers(i["query"]),

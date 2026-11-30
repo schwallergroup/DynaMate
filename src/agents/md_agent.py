@@ -5,9 +5,12 @@ import litellm
 from openai import OpenAI
 
 from src.agents.agent import BaseAgent, ToolOutputError
+from src import utils
 from src.prompts import MD_SYSTEM_PROMPT
 from src.tools import tool_schema
 from src.constants import MAX_ITERATIONS
+from src.tools.replicas import replica_dirs
+from src.tools.pdb_tools import UNCAPPED_WARNING_TAG
 
 litellm.drop_params = True 
 
@@ -39,6 +42,9 @@ class MDAgent(BaseAgent):
         post_pipeline_chat: bool = True,
         test_mode: bool = False,
         ionic_conc: float = 0.15,
+        n_replicas: int = 1,
+        mutation: bool = False,
+        mmpbsa: bool = False,
     ):
         super().__init__(
             model_name,
@@ -59,14 +65,25 @@ class MDAgent(BaseAgent):
         self.test_mode = test_mode
         # NaCl concentration (M) of the ionic environment chosen by the PrepAgent
         self.ionic_conc = ionic_conc
+        # Independent replicas (--replica): 1 = single run in the sandbox, otherwise sandbox/replica_<i>
+        self.n_replicas = max(1, int(n_replicas))
+        # --mutation: the user chooses which engineered mutations of the crystal structure to revert (default: kept)
+        self.mutation = mutation
+        # --mmpbsa: run_gmxMMPBSA is a required step (protein-ligand systems, not in test mode)
+        self.mmpbsa = mmpbsa
 
         self.completed_steps = []
         self.completed_summary = ""
+        # set when the protein was protonated without ACE/NME caps (add_caps failed): always reported to the user
+        self.capping_warning = None
+        # final summary of the run (incl. scientific choices such as protonation states), passed to the AnalysisAgent
+        self.final_summary = ""
         self.EXPECTED_FILES_PROTEIN_TEMPLATE = [
             "{pdb_id}.pdb",
             "{pdb_id}_prepared.pdb",
-            "{pdb_id}_prepared_capped.pdb",
-            "{pdb_id}_prepared_capped.pqr",
+            # add_caps output; if capping failed, the uncapped protein is protonated instead (warning to the user)
+            ["{pdb_id}_prepared_capped.pdb", "{pdb_id}_prepared.pdb"],
+            ["{pdb_id}_prepared_capped.pqr", "{pdb_id}_prepared.pqr"],
             "{pdb_id}_pdb2pqr.pdb",
             "{pdb_id}.prmtop",
             "{pdb_id}.inpcrd",
@@ -92,6 +109,7 @@ class MDAgent(BaseAgent):
             "gyrate.xvg",
             "hbnum_prot_wat.xvg",
             "hbnum_sidechain.xvg",
+            "convergence_checks.json",
         ]
         self.EXPECTED_FILES_TEMPLATE = [
             "{pdb_id}.pdb",
@@ -100,8 +118,9 @@ class MDAgent(BaseAgent):
             ["{ligand_name}_h.pdb", "{ligand_name}_1_h.pdb"],
             ["{ligand_name}_h.sdf", "{ligand_name}_1_h.sdf"],
             ["{ligand_name}_h_protonation.json", "{ligand_name}_1_h_protonation.json"],
-            "{pdb_id}_prepared_capped.pdb",
-            "{pdb_id}_prepared_capped.pqr",
+            # add_caps output; if capping failed, the uncapped protein is protonated instead (warning to the user)
+            ["{pdb_id}_prepared_capped.pdb", "{pdb_id}_prepared.pdb"],
+            ["{pdb_id}_prepared_capped.pqr", "{pdb_id}_prepared.pqr"],
             "{pdb_id}_pdb2pqr.pdb",
             ["{ligand_name}_h.mol2", "{ligand_name}_1_h.mol2"],
             "{ligand_name}.frcmod",
@@ -137,12 +156,20 @@ class MDAgent(BaseAgent):
             "hbnum_prot_lig.xvg",
             "hbnum_prot_wat.xvg",
             "hbnum_sidechain.xvg",
+            "convergence_checks.json",
         ]
 
-        self.logger.info(f"MDAgent initialized.")
+        # files written in each run directory (sandbox_dir, or sandbox_dir/replica_<i> with several replicas)
+        self.RUN_DIR_FILES = {
+            "nvt.gro", "nvt.xtc", "npt.gro", "npt.xtc", "temperature.xvg", "pressure.xvg", "density.xvg",
+            "equilibration_checks.json", "md.gro", "md.xtc", "rmsd.xvg", "rmsd_xtal.xvg", "rmsf.xvg", "gyrate.xvg",
+            "hbnum_prot_lig.xvg", "hbnum_prot_wat.xvg", "hbnum_sidechain.xvg", "convergence_checks.json",
+        }
+
+        self.logger.info(f"MDAgent initialized ({self.n_replicas} replica(s)).")
 
     def _additional_check_for_errors_tool_output(self, tool_name, tool_call):
-        if (tool_name in ("gromacs_production", "gromacs_equil", "gromacs_analysis")) and (
+        if (tool_name in ("gromacs_production", "gromacs_equil", "gromacs_analysis", "extend_production", "run_gmxMMPBSA")) and (
             " failed with return code " in tool_call
         ):
             self.logger.error(f"{tool_call}")
@@ -173,6 +200,10 @@ class MDAgent(BaseAgent):
             self.logger.error(f"{tool_call}")
             return False
 
+        if tool_name == "add_caps" and "add_caps failed:" in tool_call:
+            self.logger.error(f"{tool_call}")
+            return False
+
         if tool_name == "protonate_protein" and "PDB2PQR failed with error:" in tool_call:
             self.logger.error(f"{tool_call}")
             return False
@@ -184,6 +215,7 @@ class MDAgent(BaseAgent):
         self.completed_steps = []
         self.messages = _TrackedMessageList()
         self.completed_summary = ""
+        self.capping_warning = None
 
     def _validate_and_setup(self) -> bool:
         if not self.tool_schemas:
@@ -212,6 +244,18 @@ class MDAgent(BaseAgent):
             f"{plan_text}\n\n"
             f"Use this plan to guide the molecular dynamics workflow. "
             f"Ensure the same parameters (temperature, duration) are respected.\n\n"
+            f"Number of independent replicas requested by the user: {self.n_replicas}. "
+            + (f"The GROMACS tools handle the replicas automatically (folders replica_1 to replica_{self.n_replicas} in the sandbox): "
+               f"call each tool only once.\n" if self.n_replicas > 1 else "A single trajectory is run.\n")
+            + ("This is a TEST run (--test): equilibration is shortened, with --mutation engineered mutations are reverted automatically except those clashing with the ligand, gmx_MMPBSA is not run "
+               "and the production run cannot be extended.\n" if self.test_mode else "")
+            + ("The user requested binding free energies (--mmpbsa): after gromacs_analysis, run run_gmxMMPBSA. It is run even if some "
+               "convergence criteria are not met; in that case, tell the user that the binding energy may not be reliable.\n" if self.mmpbsa else "")
+            + ("Engineered mutations of the crystal structure: the user chooses which ones to revert (--mutation).\n" if self.mutation
+               else "Engineered mutations of the crystal structure are kept (default; they are only reported).\n")
+            + ("UNATTENDED RUN (--no-prompt): nobody can answer questions. Never ask the user anything: make the decisions yourself "
+               "following the plan, and justify them in your final summary. Tools that need the user's agreement (extend_production) "
+               "are declined automatically.\n" if utils.is_non_interactive() else "")
         )
 
         system_prompt = {
@@ -223,6 +267,16 @@ class MDAgent(BaseAgent):
         self.logger.info(f"Completed steps summary:\n{self.completed_summary}")
 
     def _process_tool_results(self, name, exec_result, remaining_steps):
+        # The last successful protonation decides whether the simulated protein is capped
+        if name == "protonate_protein" and exec_result["ok"]:
+            self.capping_warning = (
+                "The protein was NOT capped with ACE and NME (add_caps failed or its output was not used): "
+                "truncated chain ends are simulated as charged termini (NH3+/COO-)."
+                if UNCAPPED_WARNING_TAG in exec_result["output"] else None
+            )
+            if self.capping_warning:
+                print(f"\n[Warning] {self.capping_warning}")
+
         if exec_result["ok"]:
             self.completed_steps.append(name)
             self.completed_summary += f"{name} succeeded;\n"
@@ -258,7 +312,7 @@ class MDAgent(BaseAgent):
 
             if iteration == MAX_ITERATIONS:
                 print(f"\n[Warning] Pipeline has reached {MAX_ITERATIONS} iterations without completing.")
-                answer = input("Would you like to quit and get a summary of what went wrong? (yes/no): ").strip().lower()
+                answer = utils.ask_user("Would you like to quit and get a summary of what went wrong? (yes/no): ", default="yes").strip().lower()
                 if answer in ("yes", "y"):
                     self.logger.info(f"User chose to quit after {iteration} iterations.")
                     return
@@ -279,7 +333,7 @@ class MDAgent(BaseAgent):
                         print(f"\nAgent: {response.content}")
                     else:
                         print("\nAgent: I need your input to continue.")
-                    user_input = input("You: ").strip()
+                    user_input = utils.ask_user("You: ", default=utils.NO_USER_MESSAGE).strip()
                     self.messages.append({"role": "user", "content": user_input})
 
             except Exception as e:
@@ -293,7 +347,15 @@ class MDAgent(BaseAgent):
         self.logger.info("Pipeline successful. Entering post-pipeline conversation.")
         self.messages.append({
             "role": "user",
-            "content": "The pipeline has completed successfully. Let the user know and ask if there is anything else you can help with (e.g. further analysis, binding free energy calculation).",
+            "content": (
+                "The pipeline has completed successfully. Let the user know and report the CONVERGENCE ASSESSMENT of gromacs_analysis. "
+                "RMSD, RMSF, radius of gyration and H-bond plots are stability indicators only: never describe the run as converged "
+                "unless the assessment allows it. Convergence criteria that are not met are indications, not failures of the run. "
+                + ("This was a test run: the production run cannot be extended. " if self.test_mode else
+                   "If some convergence criteria are not met and you think a longer production run would help, suggest an extension and "
+                   "call extend_production (the user will be asked to agree; never assume the user agreed). ")
+                + "Then ask if there is anything else you can help with (e.g. further analysis, binding free energy calculation)."
+            ),
         })
 
         while True:
@@ -311,7 +373,7 @@ class MDAgent(BaseAgent):
                     self.messages.append({"role": "assistant", "content": response.content})
                     if response.content:
                         print(f"\nAgent: {response.content}")
-                    user_input = input("You (press Enter to exit): ").strip()
+                    user_input = utils.ask_user("You (press Enter to exit): ").strip()
                     if not user_input:
                         self.logger.info("User exited post-pipeline conversation.")
                         break
@@ -367,12 +429,27 @@ class MDAgent(BaseAgent):
 
         missing_or_empty = []
 
+        run_dirs = replica_dirs(self.sandbox_dir, self.n_replicas)
+
         for f in expected_files:
             resolved = self._resolve_file(f)
-            path = self.sandbox_dir / resolved
+            dirs = run_dirs if resolved in self.RUN_DIR_FILES else [self.sandbox_dir]
 
-            if not path.exists() or path.stat().st_size == 0:
-                missing_or_empty.append(resolved)
+            for d in dirs:
+                path = d / resolved
+                if not path.exists() or path.stat().st_size == 0:
+                    missing_or_empty.append(str(path.relative_to(self.sandbox_dir)))
+
+        if self.mmpbsa:
+            for d in run_dirs:
+                path = d / "gmx_MMPBSA" / "FINAL_RESULTS_MMPBSA.dat"
+                if not path.exists() or path.stat().st_size == 0:
+                    missing_or_empty.append(str(path.relative_to(self.sandbox_dir)))
+
+        if self.n_replicas > 1:
+            comparison = self.sandbox_dir / "replica_comparison.json"
+            if not comparison.exists() or comparison.stat().st_size == 0:
+                missing_or_empty.append(comparison.name)
 
         if missing_or_empty:
             return False
@@ -382,7 +459,18 @@ class MDAgent(BaseAgent):
     def _generate_and_log_summary(self, success: bool):
         if success:
             self.logger.info("=== MD Pipeline completed successfully ===")
-            summary_prompt = "All tools succeeded. Summarize what was accomplished and key output files that can be used for human evaluation of the production run. Do not write this summary to any files, just respond with language. If errors occured during the pipeline, explain what the error was and how you fixed it."
+            summary_prompt = (
+                "All tools succeeded. Summarize what was accomplished and key output files that can be used for human evaluation of the production run. "
+                "Include every scientific choice made during the pipeline and its rationale, because this summary is passed to the agent that interprets "
+                "the results: protonation states of the protein (e.g. histidines, active-site residues) and of the ligand (and whether Dimorphite-DL and Open Babel "
+                "agreed, or the state was changed with set_ligand_protonation and why), engineered mutations of the crystal structure reverted or kept "
+                "(and any warning), ligand parameterisation, capping, ionic environment, "
+                "simulation temperature, pH and duration, any deviation from the plan, and any warning (e.g. equilibration checks). "
+                "Do not write this summary to any files, just respond with language. Do not call any tool. "
+                "If errors occured during the pipeline, explain what the error was and how you fixed it."
+            )
+            if self.capping_warning:
+                summary_prompt += f" IMPORTANT: start the summary with this warning to the user: {self.capping_warning}"
         else:
             self.logger.error("=== MD Pipeline failed or incomplete ===")
             summary_prompt = "The MD pipeline failed or is incomplete. Summarize what went wrong and what should be investigated further. Do not write this summary to any files, just respond with language. If errors occured during the pipeline, explain what the error was and how you tried to fix it."
@@ -395,16 +483,28 @@ class MDAgent(BaseAgent):
         )
 
         try:
-            summary_response = self._call_llm(self.messages)
-
-            if summary_response.tool_calls:
+            # the model may call a tool first: process it and ask again (at most 3 attempts)
+            for _ in range(3):
+                summary_response = self._call_llm(self.messages)
+                if not summary_response.tool_calls:
+                    break
                 self.messages.append(summary_response)
                 for tool_call in summary_response.tool_calls:
                     self._process_tool_call(tool_call)
-            else:
+
+            if not summary_response.tool_calls and summary_response.content:
                 assistant_message = {"role": "assistant", "content": summary_response.content}
                 self.messages.append(assistant_message)
+                self.final_summary = summary_response.content
                 self.logger.info(f"Final summary for task:\n{summary_response.content}")
+            else:
+                self.final_summary = f"(No final summary was produced by the MDAgent.) Steps:\n{self.completed_summary}"
+
+            # The capping warning is always reported, whatever the agent wrote
+            if self.capping_warning:
+                self.final_summary = f"WARNING: {self.capping_warning}\n\n{self.final_summary}"
+                self.logger.warning(self.capping_warning)
+                print(f"\n[Warning] {self.capping_warning}")
 
         except Exception as e:
             self.logger.error(str(e))

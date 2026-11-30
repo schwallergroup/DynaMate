@@ -3,7 +3,7 @@ from pathlib import Path
 import subprocess, shlex
 import re
 from src.utils import get_class_logger
-from src.tools.ligand_protonation import check_ligand_consistency, load_record
+from src.tools.ligand_protonation import check_ligand_consistency, load_record, pending_decision_message
 
 logger = get_class_logger(__name__, log_to_file=False)
 
@@ -78,6 +78,11 @@ def param_ligand(sandbox_dir: str, ligand_files: str | list[str], ligand_name: s
 
     logger.info(f"Parameterizing ligand file: {ligand_file}")
     ligand_stem=Path(f"{ligand_file}").stem
+
+    # When the predictors disagree or the state is ambiguous, the agent must first decide the state (set_ligand_protonation)
+    pending = pending_decision_message(load_record(sandbox_dir, ligand_stem))
+    if pending:
+        return f"Ligand parameterization failed with error: {pending}"
 
     # The ligand files must describe the selected protonation state (not edited outside set_ligand_protonation)
     problems = check_ligand_consistency(sandbox_dir, ligand_stem)

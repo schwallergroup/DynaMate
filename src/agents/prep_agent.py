@@ -6,7 +6,7 @@ from pydantic import BaseModel
 import litellm
 from openai import OpenAI
 from src.tools import tool_schema
-from src import constants
+from src import constants, utils
 from src.agents.agent import BaseAgent
 from src.prompts import PREP_SYSTEM_PROMPT
 
@@ -32,6 +32,7 @@ class PrepAgent(BaseAgent):
         ph=None,
         model_supports_system_messages=True,
         ionic_environment=None,
+        mmpbsa: bool = False,
     ):
         super().__init__(
             model_name,
@@ -46,6 +47,8 @@ class PrepAgent(BaseAgent):
         )
 
         self.ionic_environment = ionic_environment
+        # --mmpbsa: run_gmxMMPBSA is added as a plan step after gromacs_analysis (protein-ligand systems only)
+        self.mmpbsa = mmpbsa
         self.pdb_file_path = None
         self.user_temp = None
         self.agent_plan = ""
@@ -144,7 +147,7 @@ class PrepAgent(BaseAgent):
                 self.messages.append({"role": "assistant", "content": response.content})
                 if response.content:
                     print(f"\nAgent: {response.content}")
-                user_input = input("You: ").strip()
+                user_input = utils.ask_user("You: ", default=utils.NO_USER_MESSAGE).strip()
                 if user_input:
                     self.messages.append({"role": "user", "content": user_input})
 
@@ -293,6 +296,8 @@ class PrepAgent(BaseAgent):
         if self.ligand_name:
             steps = [
                 {"step": "prepare_pdb_file_ligand", "description": "Clean and preprocess PDB file for protein-ligand system"},
+                {"step": "set_ligand_protonation", "description": "Only if prepare_pdb_file_ligand reports a disagreement or an ambiguous ligand protonation state: "
+                 "estimate the pKa of each site where the candidate states differ and confirm or change the state (required before param_ligand)."},
                 {"step": "add_caps", "description": "Cap truncated chain ends with ACE/NME, leave real termini uncapped."},
                 {"step": "protonate_protein", "description": "Protonate the protein at the simulation pH with PDB2PQR (PROPKA)."},
                 {"step": "param_ligand", "description": "Assign ligand partial charges with antechamber and write the ligand mol2 file."},
@@ -300,8 +305,11 @@ class PrepAgent(BaseAgent):
                 {"step": "run_tleap_protein", "description": "Parameterize the protein with ff14SB using tleap, build topol.top including the ligand and create complex.gro."},
                 {"step": "gromacs_equil", "description": "Perform energy minimization and equilibration."},
                 {"step": "gromacs_production", "description": "Run production MD simulation."},
-                {"step": "gromacs_analysis", "description": "Analyse production MD simulation."},
+                {"step": "gromacs_analysis", "description": "Analyse production MD simulation (stability indicators) and run the convergence checks."},
             ]
+            if self.mmpbsa:
+                steps.append({"step": "run_gmxMMPBSA", "description": "Compute the MM/PBSA and MM/GBSA binding free energies with gmx_MMPBSA "
+                                                                      "(--mmpbsa: run even if some convergence criteria are not met)."})
         else:
             steps = [
                 {"step": "prepare_pdb_file_ligand","description": "Clean and preprocess PDB file for protein-only system."},
@@ -310,7 +318,7 @@ class PrepAgent(BaseAgent):
                 {"step": "run_tleap_protein", "description": "Parameterize the protein with ff14SB using tleap and build topol.top."},
                 {"step": "gromacs_equil", "description": "Perform energy minimization and equilibration."},
                 {"step": "gromacs_production", "description": "Run production MD simulation."},
-                {"step": "gromacs_analysis", "description": "Analyse production MD simulation."},
+                {"step": "gromacs_analysis", "description": "Analyse production MD simulation (stability indicators) and run the convergence checks."},
             ]
 
         plan = {

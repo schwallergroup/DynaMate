@@ -119,10 +119,16 @@ def create_tool_schema_md(sandbox_dir, ligand_name, pdb_id, ph):
                 f"If there is one ligand, the ligand file is named {ligand_name}.pdb and is then protonated and saved to {ligand_name}_h.sdf and {ligand_name}_h.pdb. "
                 f"If there are multiple ligands (i ligands), the ligand files are named {ligand_name}_i.pdb and are then protonated and saved to {ligand_name}_i_h.sdf and {ligand_name}_i_h.pdb. "
                 "Ligand protonation: bond orders are taken from the PDB Chemical Component Dictionary (or perceived by Open Babel), the state at the pH predicted by Dimorphite-DL is applied "
-                "and compared with the state predicted by pkasolver. All candidate states, the agreement between the two predictors and the selected state are logged in "
-                f"{ligand_name}_h_protonation.json and reported in the output of this tool. If the output reports a disagreement or an ambiguous state, look for literature evidence "
-                "and, if needed, change the state with set_ligand_protonation. Never edit the ligand files directly. "
-                f"The output protein PDB file is named {pdb_id}_prepared.pdb."
+                "and compared with the state predicted by Open Babel (obabel -p). All candidate states, the agreement between the two predictors and the selected state are logged in "
+                f"{ligand_name}_h_protonation.json and reported in the output of this tool, with the sites (ionisable groups) where the candidate states differ. "
+                "If the output reports a disagreement or an ambiguous state, the applied state is only PROVISIONAL: estimate the pKa of each site (literature or chemical "
+                "knowledge) and call set_ligand_protonation to confirm or change the state before param_ligand (which refuses to run until then). "
+                "Never edit the ligand files directly. "
+                f"The output protein PDB file is named {pdb_id}_prepared.pdb. "
+                "Engineered mutations of the crystal structure (SEQADV records) are detected and reported. By default they are kept; with "
+                "--mutation the user is asked which ones to revert to the reference (wild-type) sequence (in test mode: all except those "
+                f"clashing with the ligand, without prompt). The decision is saved to {pdb_id}_mutations.json and reused if this tool is "
+                "called again. The output reports which mutations were reverted or kept and any warning: include them in your final summary."
             ),
             parameters={
                 "type": "object",
@@ -160,7 +166,9 @@ def create_tool_schema_md(sandbox_dir, ligand_name, pdb_id, ph):
                 f"(the first or last residues of the chain differ from the SEQRES records of {pdb_id}.pdb; terminal residues rebuilt by PDBFixer count as real ends). "
                 "Real chain ends are left uncapped so that tleap treats them as charged termini. Chains without SEQRES records (e.g. AlphaFold structures) are capped at both ends. "
                 "This tool should be run after prepare_pdb_file_ligand and before protonate_protein, for both protein-only and protein-ligand systems. "
-                f"The input PDB file should be named {pdb_id}_prepared.pdb and the output file will be named {pdb_id}_prepared_capped.pdb (written even if no cap is added)."
+                f"The input PDB file should be named {pdb_id}_prepared.pdb and the output file will be named {pdb_id}_prepared_capped.pdb (written even if no cap is added). "
+                f"If add_caps fails, do not retry it and do not write protein files yourself: run protonate_protein with {pdb_id}_prepared.pdb instead "
+                "and tell the user in the final summary that the protein was not capped with ACE and NME."
             ),
             parameters={
                 "type": "object",
@@ -192,8 +200,10 @@ def create_tool_schema_md(sandbox_dir, ligand_name, pdb_id, ph):
                 "Protonate the protein at the given pH with PDB2PQR (pKa prediction with PROPKA, AMBER residue and atom names). "
                 "Histidines are renamed to HID, HIE or HIP according to their protonation state, so rename_histidines is not needed. "
                 "This tool must be run after add_caps and before run_tleap_protein, for both protein-only and protein-ligand systems. "
-                f"The input PDB file should be named {pdb_id}_prepared_capped.pdb. The output files are {pdb_id}_pdb2pqr.pdb (the input of run_tleap_protein) "
-                f"and {pdb_id}_prepared_capped.pqr. The crystal waters of {pdb_id}_fixed.pdb are added back at the end of {pdb_id}_pdb2pqr.pdb (oxygens only, tleap adds the hydrogens). "
+                f"The input PDB file should be named {pdb_id}_prepared_capped.pdb; ONLY if add_caps failed, use the uncapped {pdb_id}_prepared.pdb instead "
+                "(the tool then returns a warning that the protein is not capped with ACE and NME, which you must report to the user). "
+                f"The output files are {pdb_id}_pdb2pqr.pdb (the input of run_tleap_protein) "
+                f"and {pdb_id}_prepared_capped.pqr ({pdb_id}_prepared.pqr for the uncapped input). The crystal waters of {pdb_id}_fixed.pdb are added back at the end of {pdb_id}_pdb2pqr.pdb (oxygens only, tleap adds the hydrogens). "
                 f"You should check in the literature that the protonation states of key residues are appropriate at pH {ph}."
             ),
             parameters={
@@ -206,7 +216,8 @@ def create_tool_schema_md(sandbox_dir, ligand_name, pdb_id, ph):
                     "input_pdb": {
                         "type": "string",
                         "description": (
-                            f"Capped protein PDB file to be protonated (without the path), named {pdb_id}_prepared_capped.pdb. "
+                            f"Capped protein PDB file to be protonated (without the path), named {pdb_id}_prepared_capped.pdb, "
+                            f"or {pdb_id}_prepared.pdb (uncapped) only if add_caps failed. "
                             f"This file must exist in the sandbox_dir ({sandbox_dir})."
                         ),
                     },
@@ -259,14 +270,19 @@ def create_tool_schema_md(sandbox_dir, ligand_name, pdb_id, ph):
         Tool(
             name="set_ligand_protonation",
             description=(
-                "Change the protonation state (charge state or tautomer) of the ligand. This is the ONLY way to change the ligand protonation: "
-                "the ligand files cannot be edited directly. Use it when prepare_pdb_file_ligand reports a disagreement between Dimorphite-DL and pkasolver "
-                "or an ambiguous state and you have decided which state is correct, or when the literature supports another state. "
+                "Confirm or change the protonation state (charge state or tautomer) of the ligand. This is the ONLY way to change the ligand protonation: "
+                "the ligand files cannot be edited directly. It MUST be called when prepare_pdb_file_ligand reports a disagreement between Dimorphite-DL and Open Babel "
+                "or an ambiguous state (param_ligand refuses to run until then), including to keep the provisional state; it can also be used when the literature supports another state. "
+                "If Dimorphite-DL and Open Babel AGREE on a state, any other state is refused unless 'reference' gives a literature reference "
+                "(DOI or citation with year) supporting it; chemical knowledge alone cannot override two agreeing predictors. "
+                "For each protonation site listed by prepare_pdb_file_ligand (site ids such as 'O24', 'N12'), give your pKa estimate(s) in site_pka_estimates: "
+                "the tool predicts the state of each site at the pH (protonated if pKa > pH) and refuses a state that is inconsistent with your estimates. "
                 f"Choose one of the candidate states listed in {ligand_name}_h_protonation.json (candidate_id), or give a SMILES of the full ligand with all its "
                 "hydrogens and charges implicit in the SMILES (a literature reference is then required if the state is not one of the candidates). "
                 "The state must have the same heavy atoms and connectivity as the crystal pose; only hydrogens, charges and bond orders can change. "
-                "The tool rebuilds the ligand .sdf/.pdb, logs your decision and rationale, and moves files built from the previous state to a stale_protonation_* folder. "
-                "Afterwards param_ligand, run_tleap_ligand, run_tleap_protein and the GROMACS steps must be run again."
+                "If the state is the current one, the decision is only logged. Otherwise the tool rebuilds the ligand .sdf/.pdb, logs your decision and rationale, "
+                "and moves files built from the previous state to a stale_protonation_* folder; "
+                "afterwards param_ligand, run_tleap_ligand, run_tleap_protein and the GROMACS steps must be run again."
             ),
             parameters={
                 "type": "object",
@@ -291,7 +307,31 @@ def create_tool_schema_md(sandbox_dir, ligand_name, pdb_id, ph):
                     },
                     "reference": {
                         "type": "string",
-                        "description": "Literature reference (DOI or citation) supporting the state. Required when the SMILES is not one of the candidate states.",
+                        "description": "Literature reference (DOI or citation with year) supporting the state. Required when the SMILES is not one of the candidate states, "
+                                       "and when choosing a state other than the one on which Dimorphite-DL and Open Babel agree.",
+                    },
+                    "site_pka_estimates": {
+                        "type": "array",
+                        "description": (
+                            "One entry per protonation site listed by prepare_pdb_file_ligand (sites marked as tautomers need none). "
+                            "Required whenever the candidate states differ in the number of hydrogens at a site."
+                        ),
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "site": {"type": "string", "description": "Site id, e.g. 'O24' or 'N12'."},
+                                "pka_values": {
+                                    "type": "array",
+                                    "items": {"type": "number"},
+                                    "description": "Estimated pKa of each (de)protonation step of the site (one value for most groups, e.g. [9.8] for a phenol, [9.5] for a protonated amine).",
+                                },
+                                "justification": {
+                                    "type": "string",
+                                    "description": "Experimental value (with reference) or typical value of the group corrected for the neighbouring groups.",
+                                },
+                            },
+                            "required": ["site", "pka_values", "justification"],
+                        },
                     },
                 },
                 "required": ["ligand_file", "rationale"],
@@ -305,6 +345,7 @@ def create_tool_schema_md(sandbox_dir, ligand_name, pdb_id, ph):
                 "This tool must be run before run_tleap_ligand. "
                 f"The input ligand file is the protonated ligand ({ligand_name}_h.pdb) located in the specified sandbox_dir ({sandbox_dir}); antechamber reads the matching {ligand_name}_h.sdf "
                 "so that bond orders and formal charges are kept. The net charge is the one of the selected protonation state. "
+                "If prepare_pdb_file_ligand reported a disagreement or an ambiguous protonation state, the tool refuses to run until the state has been decided with set_ligand_protonation. "
                 "Before and after antechamber, the tool checks that the ligand files are consistent with the selected protonation state and were not modified outside the tools; "
                 "if the check fails, the ligand must be protonated again with prepare_pdb_file_ligand or set_ligand_protonation. "
                 f"The output mol2 file has the same name as the input ligand file with a .mol2 extension (e.g. {ligand_name}_h.mol2) and is saved in the same sandbox_dir ({sandbox_dir})."
@@ -430,14 +471,17 @@ def create_tool_schema_md(sandbox_dir, ligand_name, pdb_id, ph):
                 This tool should be executed AFTER solvation and ion addition are complete.
 
                 It executes 'equil_Gromacs.sh' inside the working directory provided in
-                'sandbox_dir' (solvation, ions, energy minimization, NVT), then runs NPT.
-                NVT and NPT last 100 ps each and are checked automatically:
+                'sandbox_dir' (solvation, ions, energy minimization), then runs NVT and NPT.
+                If the user requested several independent replicas (--replica), NVT and NPT are run in
+                each replica folder (sandbox_dir/replica_1, replica_2, ...), each starting from different
+                random initial velocities; this is handled automatically, call this tool only once.
+                NVT lasts 100 ps and NPT 500 ps; both are checked automatically:
                 - after NVT, the mean temperature over the second half must be within 5 K of md_temp
                   (temperature.xvg), otherwise NVT is extended by 100 ps;
                 - after NPT, the reference pressure (1 bar) must be within one standard deviation of
                   the mean pressure (pressure.xvg) and the density must have stabilized between
                   900 and 1100 kg/m3 (density.xvg), otherwise NPT is extended by 100 ps.
-                The results are reported in the output and saved to equilibration_checks.json.
+                The results are reported in the output and saved to equilibration_checks.json (in each run directory).
                 If the output starts with WARNING, the checks still failed after the extensions:
                 tell the user. In test mode (--test) both stages are kept at 10 ps without extension.
                 The system is neutralized with Na+/Cl- counter-ions; the NaCl concentration of the ionic
@@ -503,7 +547,8 @@ def create_tool_schema_md(sandbox_dir, ligand_name, pdb_id, ph):
                     Run GROMACS production MD phase.
                     This tool should be executed AFTER equilibration with the gromacs_equil tool is COMPLETE.
                     The script performs production MD using the provided checkpoint file from NPT equilibration, npt.cpt.
-                    All intermediate and output files — including md.tpr, md.xtc, md.edr, and md.log are generated in the same 'sandbox_dir'.
+                    All intermediate and output files — including md.tpr, md.xtc, md.edr, and md.log are generated in the same 'sandbox_dir'
+                    (or, with several replicas, in each replica folder sandbox_dir/replica_<i>: handled automatically, call this tool only once).
                     If the user requests another production run length than the default 0.1 ns, the md.mdp file must be edited accordingly before running this tool.
                     The output trajectory file is md.xtc.
                     """
@@ -557,16 +602,25 @@ def create_tool_schema_md(sandbox_dir, ligand_name, pdb_id, ph):
             name="gromacs_analysis",
             description=(
                 """
-                    Analyse GROMACS production MD phase.
+                    Analyse the GROMACS production MD phase and check its convergence.
                     This tool should be executed AFTER production with the gromacs_production tool is COMPLETE.
-                    The input is the production trajectory md.xtc.
-                    The output trajectory file is md.xtc.
-                    PBC is removed to generate md_noPBC.xtc which is used for analysis. 
-                    RMSD analysis is performed to create rmsd.xvg (with respect to the initial structure of the trajectory) and rmsd_xtal.xvg (with respect to the crystal structure). 
+                    The input is the production trajectory md.xtc. With several replicas, every replica is analysed (call this tool only once).
+                    PBC is removed to generate md_noPBC.xtc which is used for analysis.
+                    STABILITY INDICATORS (they do NOT establish convergence):
+                    RMSD analysis is performed to create rmsd.xvg (with respect to the initial structure of the trajectory) and rmsd_xtal.xvg (with respect to the crystal structure).
                     RMSF analysis is performed to create rmsf.xvg.
                     Radius of gyration analysis is performed to create gyrate.xvg.
                     Hydrogen bond analysis is performed to create hbnum_mainchain.xvg (number of hydrogen bonds in the protein backbone), hbnum_sidechain.xvg (number of hydrogen bonds in the protein side chains), and hbnum_prot_wat.xvg (total number of hydrogen bonds between the protein and water molecules).
                     If a ligand is present, hbnum_prot_lig.xvg (number of hydrogen bonds between the protein and the ligand) is also created.
+                    CONVERGENCE CHECKS (convergence_checks.json; the first half of the run is treated as equilibration):
+                    settling time (pymbar), drift, block averages and effective sample size of the backbone RMSD and radius of gyration;
+                    C-alpha RMSF of the third vs the fourth quarter; cosine content of the first principal components; cluster analysis
+                    (do new conformations keep appearing?); for a ligand, reported for information but NOT convergence criteria (a ligand
+                    may move to another pose or be flexible in the pocket): ligand RMSD fitted on the pocket, ligand-pocket distance and
+                    displacement, and protein-ligand H-bond occupancy. Tell the user if the ligand moved. With several replicas, the replicas are compared (R-hat, RMSF profiles; replica_comparison.json).
+                    This is the tool that runs the convergence checks: always run it after gromacs_production.
+                    The criteria are indications, not failures of the run. The output ends with a CONVERGENCE ASSESSMENT: follow it when
+                    describing convergence, and if some criteria are not met, suggest extending the run with extend_production.
                     """
             ),
             parameters={
@@ -605,13 +659,18 @@ def create_tool_schema_md(sandbox_dir, ligand_name, pdb_id, ph):
             description=(
                 """
                     Run MMPBSA analysis on the GROMACS production MD trajectory using gmx_MMPBSA for protein-ligand systems only.
-                    This tool should be executed AFTER production with the gromacs_production tool is COMPLETE, and the gromacs_analysis tool successfully created the md_noPBC.xtc trajectory file.
-                    nsteps and nstxout values can be found in the md.mdp file used for the production run, located in sandbox_dir.
-                    The temperature used during the MD simulation is also required for the MMPBSA calculation.
+                    This tool should be executed AFTER the gromacs_analysis tool is COMPLETE (it uses md_noPBC.xtc and the convergence checks).
+                    With several replicas, gmx_MMPBSA is run for each replica (call this tool only once) and the replicas are compared.
+                    Frames are taken from the later of the halfway point of the production run and the settling time detected by the
+                    convergence checks. If the production run is not converged, the user is asked whether to run on the last 50% anyway (with --mmpbsa it is run
+                    without asking, and the output says so: tell the user that the binding energy may not be reliable).
+                    gmx_MMPBSA is not run in test mode (--test).
                     The salt concentration of the GB (saltcon) and PB (istrng) solvent models is set automatically to the NaCl
                     concentration of the ionic environment chosen in the plan (0.15 M physiological, 0 M neutral).
-                    A new directory called gmx_MMPBSA is created and all MMPBSA output files are saved there, including the final binding energy summary file called FINAL_RESULTS_MMPBSA.dat.
-                    The final binding energy can be found in FINAL_RESULTS_MMPBSA.dat at the last ΔTOTAL line.
+                    A new directory called gmx_MMPBSA is created in each run directory and all MMPBSA output files are saved there,
+                    including FINAL_RESULTS_MMPBSA.dat. The tool output reports the binding energy with a standard error that accounts
+                    for the correlation between frames (effective sample size), block averages and, with replicas, the spread between replicas:
+                    report these values rather than the SEM printed in FINAL_RESULTS_MMPBSA.dat.
                     """
             ),
             parameters={
@@ -627,20 +686,38 @@ def create_tool_schema_md(sandbox_dir, ligand_name, pdb_id, ph):
                         "type": ["string"],
                         "description": (f"The PDB ID of the structure to be prepared: {pdb_id}. "),
                     },
-                    "nsteps": {
-                        "type": ["string"],
-                        "description": ("Number of MD steps performed during the production run, found in the md.mdp file located in sandbox_dir."),
-                    },
-                    "nstxout_compressed": {
-                        "type": ["string"],
-                        "description": ("Number of MD steps that elapse between writing position coordinates using lossy compression, found in the md.mdp file located in sandbox_dir."),
-                    },
                     "md_temp": {
                         "type": ["string"],
                         "description": ("Temperature used during the MD simulation, found in the md.mdp file located in sandbox_dir. This value is an integer with base 10."),
                     },
                 },
-                "required": ["sandbox_dir", "pdb_id", "nsteps", "nstxout_compressed", "md_temp"],
+                "required": ["sandbox_dir", "pdb_id", "md_temp"],
+            },
+        ),
+        Tool(
+            name="extend_production",
+            description=(
+                """
+                    Suggest extending the production run of every replica by extension_ns nanoseconds, for example when some convergence
+                    criteria of gromacs_analysis are not met and a longer run could help. The user is ALWAYS asked to confirm: the run is
+                    only extended if the user agrees. In test mode (--test) the run cannot be extended and the user is not asked.
+                    If extended, the trajectory is continued from md.cpt and gromacs_analysis (stability indicators and convergence
+                    checks) is rerun automatically. Explain the reason clearly: it is shown to the user.
+                    """
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "extension_ns": {
+                        "type": "string",
+                        "description": "Time to add to the production run of each replica, in nanoseconds.",
+                    },
+                    "reason": {
+                        "type": "string",
+                        "description": "Why an extension is suggested (which convergence criteria are not met and why a longer run should help). Shown to the user.",
+                    },
+                },
+                "required": ["extension_ns", "reason"],
             },
         ),
         Tool(

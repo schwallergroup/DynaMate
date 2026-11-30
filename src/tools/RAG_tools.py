@@ -6,6 +6,7 @@ import contextlib
 import pickle
 from dotenv import load_dotenv, set_key
 from src import constants
+from src.utils import is_non_interactive
 
 load_dotenv(dotenv_path=constants.ENV_FILE)
 
@@ -14,6 +15,8 @@ documents: Docs | None = None
 
 def _ensure_openai_key() -> None:
     key = os.environ.get("OPENAI_API_KEY")
+    if not key and is_non_interactive():
+        raise RuntimeError("OPENAI_API_KEY is missing (required for paper search) and cannot be asked (--no-prompt).")
     if not key:
         print("--- Missing API Key: OPENAI_API_KEY (required for paper search) ---")
         key = input("Please enter your OpenAI API key: ").strip()

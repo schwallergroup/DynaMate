@@ -66,3 +66,28 @@ def is_path_child_dir(potential_child_dir: str | Path, dir: str | Path) -> bool:
 
 def time_now(time_format: str = "%Y%m%d_%H%M%S"):
     return datetime.now().strftime(time_format)
+
+
+# --no-prompt: nobody answers the questions of the pipeline (unattended runs, e.g. a batch of systems or a cluster job).
+# Every question then receives the default answer given by its caller, which is printed and logged.
+_NON_INTERACTIVE = False
+NO_USER_MESSAGE = ("The user is not available (--no-prompt: unattended run, no question can be answered). Do not ask the user "
+                   "anything: make the decision yourself following the plan and the instructions, and continue with the tools.")
+
+
+def set_non_interactive(value: bool) -> None:
+    global _NON_INTERACTIVE
+    _NON_INTERACTIVE = bool(value)
+
+
+def is_non_interactive() -> bool:
+    return _NON_INTERACTIVE
+
+
+def ask_user(prompt: str, default: str = "") -> str:
+    """input(prompt), or the default answer without asking when the run is non-interactive (--no-prompt)."""
+    if not _NON_INTERACTIVE:
+        return input(prompt)
+    logging.getLogger("src.tools.no_prompt").info(f"{prompt}-> answered automatically (--no-prompt): {default!r}")
+    print(f"{prompt}{default}   [--no-prompt: automatic answer]")
+    return default

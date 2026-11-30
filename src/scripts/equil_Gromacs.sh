@@ -252,18 +252,8 @@ else
     fi
 fi
 
-#--------------- NVT --------------------
-$GMX grompp -f nvt.mdp -c em.gro -r em.gro -p topol.top -o nvt.tpr -n index.ndx -maxwarn 2 >> $LOG_FILE 2>&1
-$GMX mdrun -v -deffnm nvt >> $LOG_FILE 2>&1
-
-if [ -f nvt.gro ]; then
-	echo "'nvt.gro' created" >> $LOG_FILE 2>&1
-	echo -e "Temperature \n 0" | $GMX energy -f nvt.edr -o temperature.xvg >> $LOG_FILE 2>&1
-else
-	echo "Error: Failed to create 'nvt.gro'" >> $LOG_FILE 2>&1
-	exit 1
-fi
-
-#--------------- NPT --------------------
-# NPT is run by gromacs_equil (gromacs_tools.py) after the NVT temperature check,
-# so that NVT can be extended first if the temperature has not reached its reference.
+#--------------- NVT and NPT --------------------
+# NVT and NPT are run by gromacs_equil (gromacs_tools.py) in each run directory (the sandbox, or replica_1,
+# replica_2, ... with --replica), each with its own random initial velocities. NVT is extended if the temperature
+# has not reached its reference, NPT if the pressure or density has not stabilized.
+exit 0

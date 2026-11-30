@@ -12,6 +12,7 @@ dependencies:
   - parmed 
   - openbabel
   - rdkit
+  - pymbar>=4         # convergence checks (equilibration detection, statistical inefficiency)
   - pip:
       - openai>=2.0.0
       - pydantic>=2.11.9
@@ -27,12 +28,9 @@ dependencies:
       - paper-qa-pypdf==5.29.1
       - tyro>=0.9.35
       - python-dotenv>=1.1.1
-      # protonation: protein (PDB2PQR/PROPKA), ligand (Dimorphite-DL, pkasolver)
+      # protonation: protein (PDB2PQR/PROPKA), ligand (Dimorphite-DL, compared with Open Babel)
       - pdb2pqr
       - dimorphite_dl
-      - torch
-      - torch_geometric
-      - pkasolver @ git+https://github.com/mayrf/pkasolver
       # dev deps:
       - ipykernel>=6.30.1
       - tyro>=0.9.35

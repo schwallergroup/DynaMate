@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 from pdbfixer import PDBFixer
+from src.tools.mutations import apply_mutations, decide_mutations, mutation_label
 from openmm.app import PDBFile
 from Bio.PDB import PDBList
 import subprocess, shlex
@@ -22,7 +23,7 @@ class NoLigand(Exception):
         super().__init__(message)
 
 
-def fix_pdb_file(input_pdb: str, fixed_pdb: str) -> str:
+def fix_pdb_file(input_pdb: str, fixed_pdb: str, mutations: list[dict] | None = None) -> str:
     """
     This is a publically available API that fixes a PDB file using PDBFixer and writes the output to a new file. This
     function should only be called when the input PDB file is known to have  issues, otherwise it may introduce new problems.
@@ -32,9 +33,12 @@ def fix_pdb_file(input_pdb: str, fixed_pdb: str) -> str:
       - Finds missing atoms
       - Adds missing residues (including missing terminal residues) and missing heavy atoms (but no hydrogens)
 
+      - Optionally reverts engineered mutations to the reference sequence (side chains rebuilt by PDBFixer)
+
     Args:
         input_pdb (str): The path where the faulty PDB file is located.
         fixed_pdb (str): The path where we save the fixed PDB file.
+        mutations (list[dict]): Engineered mutations to revert (from mutations.decide_mutations), or None.
 
     """
     # Load a PDB file
@@ -43,8 +47,17 @@ def fix_pdb_file(input_pdb: str, fixed_pdb: str) -> str:
     # Remove heterogens (ligands, ions) but keep water molecules
     fixer.removeHeterogens(keepWater=True)
 
-    # Identify problems
+    # Identify missing residues on the crystal sequence (SEQRES): after a mutation the sequences would no longer match
+    # and PDBFixer would silently skip the chain
     fixer.findMissingResidues()
+
+    # Revert the chosen engineered mutations (before looking for missing atoms, so that the side chains are rebuilt).
+    # The number of residues does not change, so the missing residues found above stay valid.
+    if mutations:
+        apply_mutations(fixer, mutations)
+        logger.info(f"Reverted engineered mutations: {', '.join(mutation_label(m) for m in mutations)}")
+
+    # Identify missing atoms
     fixer.findMissingAtoms()
 
     if fixer.missingResidues:
@@ -53,9 +66,16 @@ def fix_pdb_file(input_pdb: str, fixed_pdb: str) -> str:
     # Apply fixes (adds missing residues and heavy atoms, no hydrogens)
     fixer.addMissingAtoms()
 
-    # Save fixed PDB
+    # Save fixed PDB, keeping the original chain IDs: add_caps matches each chain with its SEQRES record by chain ID
+    # to decide which chain ends are truncated (with renamed chains, e.g. L/H/I -> A/B/C, real termini were capped).
+    # Residues are still renumbered sequentially per chain (as without keepIds): the original numbers can have insertion
+    # codes and PDBFixer can give rebuilt loop residues numbers that already exist, which breaks later per-residue steps.
+    for chain in fixer.topology.chains():
+        for index, residue in enumerate(chain.residues(), start=1):
+            residue.id = str(index)  # more than 4 digits: writeFile falls back to its own sequential numbering
+            residue.insertionCode = ""
     with open(fixed_pdb, "w") as out:
-        PDBFile.writeFile(fixer.topology, fixer.positions, out)
+        PDBFile.writeFile(fixer.topology, fixer.positions, out, keepIds=True)
 
     return f"Fixed original PDB file {input_pdb} and saved to new file {fixed_pdb}"
 
@@ -130,7 +150,8 @@ def check_pdb_ligand(sandbox_dir: str, pdb_id: str, ligand_name: str = None) -> 
 
     return "PDB file check completed successfully."
 
-def prepare_pdb_file_ligand(sandbox_dir: str, pdb_id: str, ph: float, ligand_name: str = None) -> str:
+def prepare_pdb_file_ligand(sandbox_dir: str, pdb_id: str, ph: float, ligand_name: str = None, test: bool = False,
+                            mutation: bool = False) -> str:
     """
     Takes input PDB file. Fixes it with PDBFixer, removes HETATM, CONECT and MASTER lines and saves the protein to {pdb_id}_prepared.pdb.
     The protein is protonated later, after capping, by protonate_protein.
@@ -141,9 +162,15 @@ def prepare_pdb_file_ligand(sandbox_dir: str, pdb_id: str, ph: float, ligand_nam
         pdb_id (str): The 4-character PDB ID (e.g., '1abc').
         ph (float): pH at which the protonation state is chosen.
         ligand_name (str): Optional: the name of the ligand if a protein-ligand complex should be simulated.
+        test (bool): test run: with mutation, engineered mutations are reverted without prompt, except those clashing with the ligand.
+        mutation (bool): --mutation: the user chooses which engineered mutations to revert (default: kept, only reported).
     """
+    # Engineered mutations (SEQADV): kept by default; with --mutation the user chooses which ones to revert
+    lig = ligand_name if ligand_name not in (None, "XXX", "None", "None_h") else None
+    mutations_to_revert, mutation_summary = decide_mutations(sandbox_dir, pdb_id, lig, test=test, mutation=mutation)
+
     # Fix PDB file if necessary
-    fix_pdb_file(f"{sandbox_dir}/{pdb_id}.pdb", f"{sandbox_dir}/{pdb_id}_fixed.pdb")
+    fix_pdb_file(f"{sandbox_dir}/{pdb_id}.pdb", f"{sandbox_dir}/{pdb_id}_fixed.pdb", mutations=mutations_to_revert)
 
     # Prepare PDB
     with (
@@ -170,7 +197,7 @@ def prepare_pdb_file_ligand(sandbox_dir: str, pdb_id: str, ph: float, ligand_nam
 
         if num_ligands == 0:
             logger.info(f"Ligand {ligand_name} not found in PDB file {sandbox_dir}/{pdb_id}.pdb. You can either proceed without a ligand, check the ligand name provided or check the PDB file.")
-            return f"Ligand {ligand_name} not found in PDB file {sandbox_dir}/{pdb_id}.pdb. You can either proceed without a ligand, check the ligand name provided or check the PDB file"
+            return f"Ligand {ligand_name} not found in PDB file {sandbox_dir}/{pdb_id}.pdb. You can either proceed without a ligand, check the ligand name provided or check the PDB file.\n{mutation_summary}"
 
         # CASE 1: only one ligand
         if num_ligands == 1:
@@ -229,11 +256,12 @@ def prepare_pdb_file_ligand(sandbox_dir: str, pdb_id: str, ph: float, ligand_nam
             message = f"Successfully Prepared PDB structure with a ligand and saved the extracted protein PDB file to {sandbox_dir}/{pdb_id}_prepared.pdb and the protonated ligand to {sandbox_dir}/{ligand_name}_h.sdf and {sandbox_dir}/{ligand_name}_h.pdb. Ligand was protonated at pH={ph} and atom names were cleaned (renumbered). The protonation decision is logged in {ligand_name}_h_protonation.json.\n{protonation_report}"
         else:
             message = f"Successfully Prepared PDB structure with {num_ligands} ligands and saved the extracted protein PDB file to {sandbox_dir}/{pdb_id}_prepared.pdb and the {num_ligands} protonated ligand PDB files to {sandbox_dir}/{list_protonated_files}. This list of {num_ligands} protonated files: {list_protonated_files} is IMPORTANT and should be the input parameter for future functions. Ligands were protonated at pH={ph} (.sdf and .pdb files) and atom names were cleaned (renumbered). Only the first ligand is simulated, its protonation decision is logged in {Path(list_protonated_files[0]).stem}_protonation.json.\n{protonation_report}"
+        message += f"\n{mutation_summary}"
         logger.info(message)
         return message
 
 
-    return f"Successfully Prepared PDB structure without a ligand and saved the extracted PDB file to {sandbox_dir}/{pdb_id}_prepared.pdb. The protein is not protonated yet: run add_caps and then protonate_protein."
+    return f"Successfully Prepared PDB structure without a ligand and saved the extracted PDB file to {sandbox_dir}/{pdb_id}_prepared.pdb. The protein is not protonated yet: run add_caps and then protonate_protein.\n{mutation_summary}"
 
 # Residue names that differ from the SEQRES name after preparation/protonation
 SEQRES_EQUIVALENT_RESNAMES = {"HID": "HIS", "HIE": "HIS", "HIP": "HIS", "HSD": "HIS", "HSE": "HIS", "HSP": "HIS",
@@ -386,7 +414,30 @@ def add_crystal_waters(water_source_pdb: str, pdb_file: str) -> int:
     return len(water_lines)
 
 
+UNCAPPED_WARNING_TAG = "WARNING: PROTEIN NOT CAPPED"
+
+
 def add_caps(sandbox_dir: str, input_pdb: str, pdb_id: str) -> str:
+    """
+    Adds ACE/NME caps to the truncated chain ends (see _add_caps). If capping fails, no capped file is left in the
+    sandbox and the returned message tells the agent to protonate the uncapped {pdb_id}_prepared.pdb instead.
+    """
+    try:
+        return _add_caps(sandbox_dir, input_pdb, pdb_id)
+    except Exception as e:
+        # Do not leave a partial or stale capped file that could be protonated by mistake
+        Path(f"{sandbox_dir}/{pdb_id}_prepared_capped.pdb").unlink(missing_ok=True)
+        logger.error(f"add_caps failed: {type(e).__name__}: {e}\n{traceback.format_exc()}")
+        return (
+            f"add_caps failed: {type(e).__name__}: {e}. No capped file was written. "
+            f"Do NOT retry add_caps and do NOT write or edit protein PDB files yourself: continue the pipeline by running "
+            f"protonate_protein with input_pdb={pdb_id}_prepared.pdb (the uncapped protein). "
+            f"The truncated chain ends will then be treated as charged termini by tleap instead of being capped with ACE/NME. "
+            f"You MUST tell the user in your final summary that the protein was NOT capped with ACE and NME and why."
+        )
+
+
+def _add_caps(sandbox_dir: str, input_pdb: str, pdb_id: str) -> str:
     """
     Adds ACE and NME caps to the N- and C-termini of the protein chains in the input PDB file, only where the chain
     end is truncated (chain end differs from the SEQRES records of the original {pdb_id}.pdb).
@@ -528,10 +579,14 @@ def add_caps(sandbox_dir: str, input_pdb: str, pdb_id: str) -> str:
         cap_n, cap_c = truncated[chain_id]
         report.append(f"chain {chain_id}: N-terminus {'capped with ACE' if cap_n else 'left uncapped'}, C-terminus {'capped with NME' if cap_c else 'left uncapped'}")
 
+        # Terminal residues are taken by position in the chain, not selected by "resid N": with insertion codes
+        # (e.g. chymotrypsin numbering 1C, 1B, 1A, 1, ...) "resid N" may match no residue or several residues.
+        first_residue = chain.residues[0].atoms
+        last_residue = chain.residues[-1].atoms
+
         # Add ACE
         if cap_n:
-            resid_c = chain.residues.resids[0]
-            end_residue = u.select_atoms(f"segid {seg.segid} and resid {resid_c}")
+            end_residue = first_residue
             ace_positions = get_ace_pos(end_residue)
             ace_names = ["C", "CH3", "O"]
             resid = chain.residues.resids[0]
@@ -547,8 +602,7 @@ def add_caps(sandbox_dir: str, input_pdb: str, pdb_id: str) -> str:
             ace_universe = create_universe(**kwargs)
 
         # Add NME (methyl carbon named C as in ff14SB)
-        resid_c = chain.residues.resids[-1]
-        end_residue = u.select_atoms(f"segid {seg.segid} and resid {resid_c}")
+        end_residue = last_residue
         if cap_c:
             nme_positions = get_nme_pos(end_residue)
             nme_names = ["N", "C"]
@@ -590,6 +644,9 @@ def add_caps(sandbox_dir: str, input_pdb: str, pdb_id: str) -> str:
         u_all.atoms.residues.resids = np.concatenate(
             [resids_ace, resids_pro, resids_nme]
         )
+        # Residues are renumbered sequentially, so the insertion codes are dropped (otherwise e.g. "5C" would be written)
+        if hasattr(u_all.residues, "icodes"):
+            u_all.residues.icodes = np.full(u_all.residues.n_residues, "", dtype=object)
         res_start = u_all.atoms.residues.resids[-1]
         segment_universes.append(u_all)
 
@@ -607,14 +664,30 @@ def protonate_protein(sandbox_dir: str, input_pdb: str, pdb_id: str, ph: float) 
     """
     Protonates the protein at the given pH with PDB2PQR (pKa prediction with PROPKA, AMBER residue and atom names,
     e.g. HID/HIE/HIP for histidines). Should be run after add_caps.
+    If add_caps failed, the uncapped {pdb_id}_prepared.pdb can be protonated instead: the output then contains a
+    warning (UNCAPPED_WARNING_TAG) that the protein was not capped with ACE/NME.
     Writes {input_pdb stem}.pqr and {pdb_id}_pdb2pqr.pdb, the input of run_tleap_protein.
 
     Args:
         sandbox_dir (str): Directory where the input PDB file is located and where output files will be saved.
-        input_pdb (str): The capped protein PDB file, relative to sandbox_dir (e.g. {pdb_id}_prepared_capped.pdb).
+        input_pdb (str): The capped protein PDB file, relative to sandbox_dir (e.g. {pdb_id}_prepared_capped.pdb),
+            or {pdb_id}_prepared.pdb if add_caps failed.
         pdb_id (str): The PDB ID.
         ph (float): pH at which the protonation states are chosen.
     """
+    # PDB2PQR treats a missing local file as a PDB ID and tries to download it from the RCSB: check the input first
+    if not Path(f"{sandbox_dir}/{input_pdb}").is_file():
+        capped, uncapped = f"{pdb_id}_prepared_capped.pdb", f"{pdb_id}_prepared.pdb"
+        hint = (f" If add_caps failed, run protonate_protein with input_pdb={uncapped} (uncapped protein) instead."
+                if Path(input_pdb).name == capped and Path(f"{sandbox_dir}/{uncapped}").is_file() else "")
+        message = f"PDB2PQR failed with error: input file {sandbox_dir}/{input_pdb} not found.{hint}"
+        logger.error(message)
+        return message
+
+    uncapped_input = Path(input_pdb).name.lower() != f"{pdb_id}_prepared_capped.pdb".lower()
+    if uncapped_input:
+        logger.warning(f"{UNCAPPED_WARNING_TAG}: {input_pdb} is protonated without ACE/NME caps (add_caps output {pdb_id}_prepared_capped.pdb not used)")
+
     pqr_file = f"{Path(input_pdb).stem}.pqr"
     pdb_output = f"{pdb_id}_pdb2pqr.pdb"
     cmd = f"pdb2pqr30 -ff=AMBER --titration-state-method=propka --with-ph={ph} --ffout=AMBER --keep-chain --pdb-output={pdb_output} {input_pdb} {pqr_file}"
@@ -637,7 +710,15 @@ def protonate_protein(sandbox_dir: str, input_pdb: str, pdb_id: str, ph: float) 
     else:
         logger.warning(f"{fixed_pdb} not found: no crystal waters added to {pdb_output}")
 
-    return f"Protein protonated at pH={ph} with PDB2PQR (PROPKA). Saved to {sandbox_dir}/{pdb_output} (input for run_tleap_protein, {n_ter} TER records, one per chain end) and {sandbox_dir}/{pqr_file}. {n_waters} crystal waters from {pdb_id}_fixed.pdb were added at the end of {pdb_output}."
+    message = f"Protein protonated at pH={ph} with PDB2PQR (PROPKA). Saved to {sandbox_dir}/{pdb_output} (input for run_tleap_protein, {n_ter} TER records, one per chain end) and {sandbox_dir}/{pqr_file}. {n_waters} crystal waters from {pdb_id}_fixed.pdb were added at the end of {pdb_output}."
+    if uncapped_input:
+        message += (
+            f"\n{UNCAPPED_WARNING_TAG}: the protonated protein comes from {input_pdb}, not from the add_caps output "
+            f"{pdb_id}_prepared_capped.pdb, so NO chain end was capped with ACE/NME: truncated chain ends are simulated as "
+            f"charged termini (NH3+/COO-), which adds artificial charges where the chain is cut. "
+            f"You MUST tell the user in your final summary that the protein was NOT capped with ACE and NME."
+        )
+    return message
 
 
 def rename_histidines(sandbox_dir: str, input_pdb: str, pdb_id: str) -> str:

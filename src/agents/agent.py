@@ -9,6 +9,7 @@ from src import constants
 
 from src.tools.map import TOOL_MAP
 from src import utils, constants
+from src.tools.gmx_utils import attach_run_log
 import tiktoken
 
 ENC = tiktoken.get_encoding("cl100k_base")
@@ -74,6 +75,8 @@ class BaseAgent(ABC):
         self.llm_cost = 0
 
         self.logger = utils.get_class_logger(self.__class__.__name__, log_file=self.sandbox_dir / "run.log")
+        # messages of the tool modules and all GROMACS outputs are also written to run.log (debugging)
+        attach_run_log(self.sandbox_dir / "run.log")
 
     @abstractmethod
     def setup_tools(self):
