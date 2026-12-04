@@ -1,0 +1,11 @@
+arm,protein–ligand,protein–ligand,protein-only,protein-only
+set,frame,sample,frame,sample
+systems,5896,100,6258,100
+structure clusters,1112,100,2354,100
+sequence clusters,1023,99,2121,99
+PDB entries,2691,100,6258,100
+"protein length, median (IQR)",316.0 (233.0–488.2),316.0 (228.5–443.8),169.0 (129.0–279.0),170.0 (101.8–243.2)
+"resolution Å, median (IQR)",2.0 (1.8–2.4),2.0 (1.7–2.3),1.6 (1.3–1.9),1.7 (1.4–2.0)
+ligand chemistry clusters,1067.0,79.0,,
+interaction (PLI) clusters,1608.0,98.0,,
+"ligand MW, median (IQR)",342.1 (200.0–443.0),384.7 (177.0–469.7),,
