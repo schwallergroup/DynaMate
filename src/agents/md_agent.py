@@ -10,7 +10,8 @@ from src.prompts import MD_SYSTEM_PROMPT
 from src.tools import tool_schema
 from src.constants import MAX_ITERATIONS
 from src.tools.replicas import replica_dirs
-from src.tools.pdb_tools import UNCAPPED_WARNING_TAG
+from src.tools.pdb_tools import (UNCAPPED_WARNING_TAG, METAL_WARNING_TAG, METAL_KEPT_TAG, NONSTANDARD_TAG,
+                                 HETEROGEN_COVALENT_TAG)
 
 litellm.drop_params = True 
 
@@ -45,6 +46,8 @@ class MDAgent(BaseAgent):
         n_replicas: int = 1,
         mutation: bool = False,
         mmpbsa: bool = False,
+        no_metals: bool = False,
+        assembly: bool = False,
     ):
         super().__init__(
             model_name,
@@ -69,6 +72,10 @@ class MDAgent(BaseAgent):
         self.n_replicas = max(1, int(n_replicas))
         # --mutation: the user chooses which engineered mutations of the crystal structure to revert (default: kept)
         self.mutation = mutation
+        # --no-metals: every crystal ion is removed, even one the non-bonded model describes well (uniform series)
+        self.no_metals = no_metals
+        # --assembly: simulate the REMARK 350 biological assembly, not the deposited asymmetric unit
+        self.assembly = assembly
         # --mmpbsa: run_gmxMMPBSA is a required step (protein-ligand systems, not in test mode)
         self.mmpbsa = mmpbsa
 
@@ -76,6 +83,10 @@ class MDAgent(BaseAgent):
         self.completed_summary = ""
         # set when the protein was protonated without ACE/NME caps (add_caps failed): always reported to the user
         self.capping_warning = None
+        self.metal_warning = None
+        self.metal_note = None
+        self.nonstandard_note = None
+        self.heterogen_warning = None
         # final summary of the run (incl. scientific choices such as protonation states), passed to the AnalysisAgent
         self.final_summary = ""
         self.EXPECTED_FILES_PROTEIN_TEMPLATE = [
@@ -216,6 +227,10 @@ class MDAgent(BaseAgent):
         self.messages = _TrackedMessageList()
         self.completed_summary = ""
         self.capping_warning = None
+        self.metal_warning = None
+        self.metal_note = None
+        self.nonstandard_note = None
+        self.heterogen_warning = None
 
     def _validate_and_setup(self) -> bool:
         if not self.tool_schemas:
@@ -253,6 +268,15 @@ class MDAgent(BaseAgent):
                "convergence criteria are not met; in that case, tell the user that the binding energy may not be reliable.\n" if self.mmpbsa else "")
             + ("Engineered mutations of the crystal structure: the user chooses which ones to revert (--mutation).\n" if self.mutation
                else "Engineered mutations of the crystal structure are kept (default; they are only reported).\n")
+            + ("Metal ions of the crystal structure are ALL removed (--no-metals), including any that DynaMate would "
+               "normally keep: the user is comparing several structures and wants them to have the same composition. "
+               "Report which ions were removed and that this was asked for, not a limitation.\n" if self.no_metals else "")
+            + ("The user asked for the BIOLOGICAL ASSEMBLY (--assembly): prepare_pdb_file_ligand rebuilds the "
+               "assembly declared in REMARK 350 before preparing anything, so the structure it hands on has more "
+               "(or fewer) chains than the deposited file. This is intended, not an error: do not try to undo it, "
+               "and do not treat the extra chains as duplicates to remove. Only the first copy carries the ligand, "
+               "so the system has ONE ligand and the other subunits are apo. State in your final summary which "
+               "biological assembly was simulated and that only one subunit is occupied.\n" if self.assembly else "")
             + ("UNATTENDED RUN (--no-prompt): nobody can answer questions. Never ask the user anything: make the decisions yourself "
                "following the plan, and justify them in your final summary. Tools that need the user's agreement (extend_production) "
                "are declined automatically.\n" if utils.is_non_interactive() else "")
@@ -266,6 +290,12 @@ class MDAgent(BaseAgent):
         self.messages.append(system_prompt)
         self.logger.info(f"Completed steps summary:\n{self.completed_summary}")
 
+    @property
+    def pipeline_warnings(self) -> list[str]:
+        """Warnings that must reach the user whatever the agent writes in its summary."""
+        return [w for w in (self.capping_warning, self.metal_warning, self.metal_note, self.nonstandard_note,
+                            self.heterogen_warning) if w]
+
     def _process_tool_results(self, name, exec_result, remaining_steps):
         # The last successful protonation decides whether the simulated protein is capped
         if name == "protonate_protein" and exec_result["ok"]:
@@ -276,6 +306,35 @@ class MDAgent(BaseAgent):
             )
             if self.capping_warning:
                 print(f"\n[Warning] {self.capping_warning}")
+
+        # Metal ions of the crystal structure are removed with the other heterogens: never silently
+        if name == "prepare_pdb_file_ligand" and exec_result["ok"] and METAL_WARNING_TAG in exec_result["output"]:
+            detail = exec_result["output"].split(METAL_WARNING_TAG, 1)[1].split("You MUST tell the user", 1)[0]
+            self.metal_warning = ("Metal ions of the crystal structure are NOT part of the simulation: "
+                                  + " ".join(detail.split()).lstrip(": "))
+            print(f"\n[Warning] {self.metal_warning}")
+
+        if name == "prepare_pdb_file_ligand" and exec_result["ok"] and METAL_KEPT_TAG in exec_result["output"]:
+            detail = exec_result["output"].split(METAL_KEPT_TAG, 1)[1].split("They are saved to", 1)[0]
+            self.metal_note = ("Metal ions of the crystal structure ARE part of the simulation, with the Amber "
+                               "non-bonded 12-6 model (point charge, no bond to the protein): "
+                               + " ".join(detail.split()).lstrip(": "))
+            print(f"\n[Note] {self.metal_note}")
+
+        # Nonstandard residues (selenomethionine, ...) are replaced by the standard residue they stand for
+        if name == "prepare_pdb_file_ligand" and exec_result["ok"] and NONSTANDARD_TAG in exec_result["output"]:
+            detail = exec_result["output"].split(NONSTANDARD_TAG, 1)[1].split("Tell the user", 1)[0]
+            self.nonstandard_note = ("Nonstandard residues of the crystal structure were substituted, keeping their "
+                                     "coordinates: " + " ".join(detail.split()).lstrip(": "))
+            print(f"\n[Note] {self.nonstandard_note}")
+
+        # A heterogen covalently bonded to the protein (an N-linked glycan, a lipid anchor) was deleted with the
+        # crystallisation additives: the simulated molecule is not the one in the crystal
+        if name == "prepare_pdb_file_ligand" and exec_result["ok"] and HETEROGEN_COVALENT_TAG in exec_result["output"]:
+            detail = exec_result["output"].split(HETEROGEN_COVALENT_TAG, 1)[1].split("A covalently attached", 1)[0]
+            self.heterogen_warning = ("Groups covalently bonded to the protein are NOT part of the simulation: "
+                                      + " ".join(detail.split()).lstrip(": "))
+            print(f"\n[Warning] {self.heterogen_warning}")
 
         if exec_result["ok"]:
             self.completed_steps.append(name)
@@ -469,8 +528,9 @@ class MDAgent(BaseAgent):
                 "Do not write this summary to any files, just respond with language. Do not call any tool. "
                 "If errors occured during the pipeline, explain what the error was and how you fixed it."
             )
-            if self.capping_warning:
-                summary_prompt += f" IMPORTANT: start the summary with this warning to the user: {self.capping_warning}"
+            if self.pipeline_warnings:
+                summary_prompt += (" IMPORTANT: start the summary with these warnings to the user: "
+                                   + " ".join(self.pipeline_warnings))
         else:
             self.logger.error("=== MD Pipeline failed or incomplete ===")
             summary_prompt = "The MD pipeline failed or is incomplete. Summarize what went wrong and what should be investigated further. Do not write this summary to any files, just respond with language. If errors occured during the pipeline, explain what the error was and how you tried to fix it."
@@ -500,11 +560,11 @@ class MDAgent(BaseAgent):
             else:
                 self.final_summary = f"(No final summary was produced by the MDAgent.) Steps:\n{self.completed_summary}"
 
-            # The capping warning is always reported, whatever the agent wrote
-            if self.capping_warning:
-                self.final_summary = f"WARNING: {self.capping_warning}\n\n{self.final_summary}"
-                self.logger.warning(self.capping_warning)
-                print(f"\n[Warning] {self.capping_warning}")
+            # The capping and metal warnings are always reported, whatever the agent wrote
+            for warning in self.pipeline_warnings:
+                self.final_summary = f"WARNING: {warning}\n\n{self.final_summary}"
+                self.logger.warning(warning)
+                print(f"\n[Warning] {warning}")
 
         except Exception as e:
             self.logger.error(str(e))

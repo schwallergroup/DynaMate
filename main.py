@@ -74,6 +74,12 @@ class CommandLineArgs:
     no_prompt: tyro.conf.FlagCreatePairsOff[bool] = False
     "Unattended run: no question is asked. Requires --pdb-id and the API key in .env. Extensions are declined, gmx_MMPBSA only runs with --mmpbsa, with --mutation the mutations are reverted except those clashing with the ligand, and the agents make their own decisions (reported in the log)."
 
+    no_metals: tyro.conf.FlagCreatePairsOff[bool] = False
+    "Remove every metal ion of the crystal structure, including those DynaMate would otherwise keep. Use it when several structures are simulated and compared: their crystals model different ions, so keeping each file's own would give the systems different compositions. Default: ions in sites the non-bonded model describes well are kept."
+
+    assembly: tyro.conf.FlagCreatePairsOff[bool] = False
+    "Simulate the biological assembly declared in REMARK 350 instead of the deposited asymmetric unit: the symmetry operators are applied, the chains renamed and the SEQRES/SEQADV records duplicated before preparation. Use it when the asymmetric unit is not the biological unit (1STP deposits one chain of a streptavidin tetramer whose biotin site is completed by Trp120 of the neighbouring subunit). Only the first copy keeps the ligand, the crystal ions and the waters, so one ligand is simulated and the other subunits are apo."
+
     no_analysis_agent: tyro.conf.FlagCreatePairsOff[bool] = False
     "Do not use the AnalysisAgent: the MDAgent interprets the results and chats with the user itself (previous behaviour)."
 
@@ -156,6 +162,8 @@ def main(config: CommandLineArgs):
         n_replicas=config.replica,
         mutation=config.mutation,
         mmpbsa=mmpbsa,
+        no_metals=config.no_metals,
+        assembly=config.assembly,
         # with the AnalysisAgent, the MDAgent stops after the pipeline and the AnalysisAgent talks to the user
         post_pipeline_chat=config.no_analysis_agent,
     )

@@ -128,7 +128,33 @@ def create_tool_schema_md(sandbox_dir, ligand_name, pdb_id, ph):
                 "Engineered mutations of the crystal structure (SEQADV records) are detected and reported. By default they are kept; with "
                 "--mutation the user is asked which ones to revert to the reference (wild-type) sequence (in test mode: all except those "
                 f"clashing with the ligand, without prompt). The decision is saved to {pdb_id}_mutations.json and reused if this tool is "
-                "called again. The output reports which mutations were reverted or kept and any warning: include them in your final summary."
+                "called again. The output reports which mutations were reverted or kept and any warning: include them in your final summary. "
+                "Metal ions of the crystal structure are detected with the residues that coordinate them, and each one is either kept or "
+                "removed. Hard, closed-shell ions (Mg, Ca, Sr, Ba, and buried Na/K/Li) in sites where every coordinating atom is an oxygen "
+                f"are kept: they are written to {pdb_id}_metals.pdb and protonate_protein puts them back into the structure, where tleap "
+                "gives them the Amber non-bonded 12-6 parameters. If the output contains 'NOTE: METAL IONS KEPT', say which ions are in the "
+                "simulation and that a non-bonded model does not restrain their coordination geometry. Transition metals (Zn, Fe, Cu, Ni, Co, "
+                "Mn, Cd, Hg) and sites with a nitrogen or sulfur donor cannot be described this way and are removed. If the output contains "
+                "'WARNING: METAL IONS REMOVED', you MUST tell the user which ions were removed and which residues coordinated them, and say "
+                "that a site coordinated by two or more protein residues will distort. Do not add or remove ions yourself. "
+                "Nonstandard residues are replaced by the standard residue they stand for, keeping their coordinates: "
+                "selenomethionine (MSE) becomes a methionine, because the selenium only labels the residue for "
+                "crystallography and the force field has no selenium parameters. If the output contains 'NOTE: "
+                "NONSTANDARD RESIDUES SUBSTITUTED', say which residues were substituted in your final summary. "
+                "Every other heterogen (glycans, cofactors, cryoprotectants, buffers) is removed from the structure "
+                "and reported. If the output contains 'WARNING: COVALENT HETEROGENS REMOVED', a group that is "
+                "covalently bonded to the protein was deleted: the system being simulated is the unmodified protein "
+                "(an N-linked glycan removed this way means the protein is simulated deglycosylated). You MUST say "
+                "in your final summary which groups were removed and which protein residue each was attached to, so "
+                "that the user can judge whether it changes the answer to their question. There is no way to keep "
+                "them: do not try to add them back or edit the structure files. "
+                "If the user ran DynaMate with --assembly, the biological assembly declared in REMARK 350 is "
+                f"rebuilt before anything else: {pdb_id}.pdb is replaced by the expanded structure (the deposited "
+                f"file is kept as {pdb_id}_deposited.pdb) and the output contains 'NOTE: BIOLOGICAL ASSEMBLY "
+                "REBUILT' with the chain mapping. The structure then has a different number of chains than the "
+                "deposited file, which is intended; only the first copy carries the ligand, the crystal ions and "
+                "the waters, so the system has ONE ligand and the other subunits are apo. Say in your final "
+                "summary which assembly was simulated and that only one subunit is occupied."
             ),
             parameters={
                 "type": "object",
@@ -718,6 +744,72 @@ def create_tool_schema_md(sandbox_dir, ligand_name, pdb_id, ph):
                     },
                 },
                 "required": ["extension_ns", "reason"],
+            },
+        ),
+        Tool(
+            name="measure_geometry",
+            description=(
+                "Measure distances, minimum distances, angles or dihedrals with MDAnalysis. By default along the production trajectory of every replica "
+                "(md.tpr + md.xtc; md_noPBC.xtc is not needed). With 'structure', on a single structure file of the sandbox instead (e.g. em.gro, nvt.gro, "
+                f"npt.gro, {pdb_id}_tleap.pdb, complex.gro), or with 'structure' + 'trajectory' on another trajectory (e.g. nvt.gro + nvt.xtc): use it to "
+                "debug a failed or suspicious step by checking the geometry (e.g. ligand still in the binding site, atoms too close, distorted residue). "
+                "Periodic boundaries are handled for .gro/.tpr files and trajectories: molecules are made whole from the topology bonds (from the .tpr "
+                "with the same name as the .gro, if present) and all vectors use the minimum image; a .pdb alone is measured without periodic boundaries. "
+                "Several measurements are computed in one pass, so group them in one call. "
+                "Kinds: 'distance' (2 selections: distance between their centers; for single atoms the atom-atom distance), 'min_distance' (2 selections: "
+                "shortest atom-atom distance between the groups, e.g. contacts), 'angle' (3 selections, vertex = 2nd), 'dihedral' (4 selections, e.g. "
+                "chi1 = N, CA, CB, CG). Selections use the MDAnalysis selection language (e.g. 'resname LIG', 'resid 70 and name OD1 OD2', "
+                "'resid 45 and name CA'); for angles and dihedrals give one atom per selection, in order. "
+                "Residue numbers are those of the simulation topology (renumbered from 1 by tleap, ACE/NME caps count as residues), which can differ "
+                f"from the numbering of {pdb_id}.pdb: check the resolved atoms (resname, resid, atom name) reported in the output. "
+                "Returns per replica: mean, std, min/max, first vs second half (circular statistics and g+/trans/g- populations for dihedrals), "
+                "the fraction of frames below threshold for distances, and the .xvg file of each time series (geometry_<label>.xvg in each replica folder, "
+                "or geometry_<trajectory name>_<label>.xvg next to a given trajectory); a single structure gives one value per measurement. "
+                "Distances are in Å, angles in degrees."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "measurements": {
+                        "type": "array",
+                        "description": "The measurements to compute (at most 20).",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "label": {"type": "string", "description": "Short name used in the output and the .xvg file name (e.g. 'lig_D70', 'chi1_F104')."},
+                                "kind": {"type": "string", "enum": ["distance", "min_distance", "angle", "dihedral"]},
+                                "selections": {
+                                    "type": "array",
+                                    "items": {"type": "string"},
+                                    "description": "MDAnalysis selection strings, in order: 2 for distance/min_distance, 3 for angle, 4 for dihedral.",
+                                },
+                                "center": {
+                                    "type": "string",
+                                    "enum": ["mass", "geometry"],
+                                    "description": "Center used for selections with several atoms (default: mass). Ignored for min_distance.",
+                                },
+                            },
+                            "required": ["label", "kind", "selections"],
+                        },
+                    },
+                    "structure": {
+                        "type": "string",
+                        "description": (f"Optional: structure file to measure instead of the production trajectory, relative to the sandbox directory ({sandbox_dir}) "
+                                        "or absolute inside it, e.g. 'em.gro', 'replica_2/npt.gro', 'complex.gro'. Omit to use md.tpr + md.xtc of every replica."),
+                    },
+                    "trajectory": {
+                        "type": "string",
+                        "description": "Optional, only with structure: trajectory read on that structure (same atoms), e.g. 'nvt.xtc' with structure 'nvt.gro'.",
+                    },
+                    "begin_ns": {"type": "number", "description": "Optional: first time (ns) included, e.g. to skip the start of the production run."},
+                    "end_ns": {"type": "number", "description": "Optional: last time (ns) included."},
+                    "step": {"type": "integer", "description": "Optional: use every step-th frame (default 1)."},
+                    "threshold": {
+                        "type": "number",
+                        "description": "Optional distance threshold in Å (e.g. 3.5 for a hydrogen bond or salt bridge, 4.5 for a contact): the fraction of frames below it is reported.",
+                    },
+                },
+                "required": ["measurements"],
             },
         ),
         Tool(

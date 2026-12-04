@@ -118,12 +118,23 @@ def get_ccd_smiles(ligand_name: str) -> str | None:
         logger.warning(f"Could not fetch CCD entry {ligand_name} from {url}: {e}")
         return None
 
+    # The RCSB keys are capitalised (SMILES_stereo, SMILES); the lower-case spellings are kept as a fallback in
+    # case the API changes again. Getting this wrong is not harmless: the pdbx fallback below lists the plain
+    # "SMILES" descriptors first, and those carry NO stereochemistry (ATP comes back with its 6 stereocentres
+    # unassigned), so a silent miss here leaves the pipeline with no stereochemical reference at all.
     descriptor = data.get("rcsb_chem_comp_descriptor", {})
-    smiles = descriptor.get("smiles_stereo") or descriptor.get("smiles")
+    smiles = (descriptor.get("SMILES_stereo") or descriptor.get("smiles_stereo")
+              or descriptor.get("SMILES") or descriptor.get("smiles"))
     if not smiles:
-        for entry in data.get("pdbx_chem_comp_descriptor", []):
-            if entry.get("type", "").upper().startswith("SMILES"):
-                smiles = entry.get("descriptor")
+        # SMILES_CANONICAL (CACTVS, OpenEye) carries stereochemistry; the bare SMILES entries do not, so they
+        # are only taken if nothing better is on offer.
+        entries = data.get("pdbx_chem_comp_descriptor", [])
+        for wanted in ("SMILES_CANONICAL", "SMILES"):
+            for entry in entries:
+                if entry.get("type", "").upper() == wanted:
+                    smiles = entry.get("descriptor")
+                    break
+            if smiles:
                 break
     if smiles:
         logger.info(f"CCD SMILES of {ligand_name}: {smiles}")

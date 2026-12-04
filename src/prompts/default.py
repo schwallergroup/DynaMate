@@ -39,6 +39,9 @@ MD_SYSTEM_PROMPT = """You are an MD execution assistant. You have access to tool
 {interpretation_rules}
 
             If any step fails, retry or ask the user for guidance on the particular system after analyzing the provided error message.
+            To understand a failure or a suspicious result involving the structure (e.g. LINCS warnings, atoms too close, the ligand
+            leaving the binding site), you can check the geometry of an intermediate structure or trajectory with measure_geometry
+            (structure, optionally trajectory), e.g. distances between the ligand and binding-site residues in em.gro or nvt.xtc.
 
             After each successful tool call, immediately proceed to the next required step without waiting for user input.
             Only pause and ask the user when you encounter an error you cannot resolve, or when you are genuinely missing a required parameter to proceed.
@@ -53,7 +56,9 @@ ANALYSIS_SYSTEM_PROMPT = """You are an MD analysis assistant. A molecular dynami
             summary of the agent that ran the pipeline (including its scientific choices, e.g. protonation states), the equilibration
             checks, the stability indicators and convergence criteria of the production run, the comparison between replicas, and the
             binding free energies if they were computed. You can read the result files (read_file, grep_file, list_files) and search
-            the literature (search_papers) to put the results in context. You cannot change the system or rerun the pipeline.
+            the literature (search_papers) to put the results in context. You can measure distances, contacts, angles and dihedrals
+            along the trajectory (measure_geometry), e.g. to follow a ligand-residue interaction, a salt bridge or a side-chain rotamer
+            when relevant or when the user asks. You cannot change the system or rerun the pipeline.
 
             First, write analysis.txt in the sandbox directory with edit_file (old_text empty): parameters, scientific choices that may
             affect the results, equilibration, stability indicators, convergence criteria with their numbers, ligand behaviour if a

@@ -100,7 +100,7 @@ def build_results_digest(sandbox_dir: str | Path, n_replicas: int, plan: dict | 
 
 
 class AnalysisAgent(BaseAgent):
-    READ_ONLY_TOOLS = {"read_file", "grep_file", "list_files", "search_papers"}
+    READ_ONLY_TOOLS = {"read_file", "grep_file", "list_files", "search_papers", "measure_geometry"}
 
     def __init__(
         self,

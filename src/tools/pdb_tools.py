@@ -1,8 +1,11 @@
 import os
+import shutil
 from pathlib import Path
 from pdbfixer import PDBFixer
+from pdbfixer.pdbfixer import proteinResidues
 from src.tools.mutations import apply_mutations, decide_mutations, mutation_label
 from openmm.app import PDBFile
+from openmm import unit
 from Bio.PDB import PDBList
 import subprocess, shlex
 import MDAnalysis as mda  # type: ignore
@@ -12,6 +15,7 @@ from rdkit import Chem, rdBase
 from rdkit.Chem import AllChem
 import traceback
 from pathlib import Path
+from src import constants
 from src.utils import get_class_logger
 from src.tools.ligand_protonation import protonate_ligand, summarize_record, LigandProtonationError
 
@@ -23,11 +27,285 @@ class NoLigand(Exception):
         super().__init__(message)
 
 
-def fix_pdb_file(input_pdb: str, fixed_pdb: str, mutations: list[dict] | None = None) -> str:
+def classify_removed_heterogens(topology, positions, removed, ligand_name: str = None) -> list[dict]:
+    """
+    Describes the heterogen residues PDBFixer is about to delete, so that none of them disappears silently.
+
+    removeHeterogens() deletes every residue that is not a standard amino acid, nucleotide or water, and says
+    nothing. Most of those are crystallisation additives and removing them is right, but a covalently attached
+    group - an N-linked glycan on an ASN, a lipid anchor - is part of the molecule being simulated, and dropping
+    it changes the system (1D3D is simulated deglycosylated). They are told apart geometrically rather than from
+    the LINK records, which PDBFixer does not read and many entries do not have: a heterogen heavy atom within
+    constants.HETEROGEN_COVALENT_MAX_A of a protein heavy atom is bonded to it.
+
+    The simulated ligand and the metal ions are left out: both are extracted from the original PDB file and
+    reported by their own machinery, so listing them here would report the same removal twice.
+
+    Args:
+        topology, positions: the PDBFixer topology and positions, BEFORE removeHeterogens is called.
+        removed: the Residue objects removeHeterogens returns.
+        ligand_name: residue name of the ligand being simulated, which is extracted separately, or None.
+    Returns:
+        One dict per heterogen, with its name, label, number of heavy atoms and the protein residue it is
+        bonded to (None when it is not bonded to the protein).
+    """
+    coords = np.array(positions.value_in_unit(unit.angstrom))
+    standard = set(proteinResidues)
+    protein_atoms, protein_label = [], {}
+    for residue in topology.residues():
+        if residue.name not in standard:
+            continue
+        for atom in residue.atoms():
+            if atom.element is not None and atom.element.symbol != "H":
+                protein_atoms.append(atom.index)
+                protein_label[atom.index] = f"{residue.name} {residue.chain.id}{residue.id}"
+    if not protein_atoms:
+        return []
+    protein_coords = coords[protein_atoms]
+
+    heterogens = []
+    for residue in removed:
+        heavy = [a.index for a in residue.atoms() if a.element is not None and a.element.symbol != "H"]
+        if not heavy:
+            continue
+        # The ligand and the metals are reported by extract/find_metal_sites, not here
+        if ligand_name is not None and residue.name == ligand_name:
+            continue
+        if len(heavy) == 1 and residue.name.strip() in constants.METAL_ELEMENTS:
+            continue
+        distances = np.linalg.norm(coords[heavy][:, None, :] - protein_coords[None, :, :], axis=2)
+        nearest = int(np.unravel_index(distances.argmin(), distances.shape)[1])
+        bonded = distances.min() < constants.HETEROGEN_COVALENT_MAX_A
+        heterogens.append({
+            "name": residue.name,
+            "label": f"{residue.name} {residue.chain.id}{residue.id}",
+            "n_heavy": len(heavy),
+            "min_dist": float(distances.min()),
+            "bonded_to": protein_label[protein_atoms[nearest]] if bonded else None,
+        })
+    return heterogens
+
+
+CHAIN_ID_POOL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+
+def _biomolecules(lines: list[str]) -> list[dict]:
+    """
+    The biomolecules declared in REMARK 350: chains, symmetry operators and how they were determined.
+
+    An entry usually declares several. The AUTHOR DETERMINED one is what a structural biologist would
+    simulate; SOFTWARE DETERMINED entries are predictions that often include crystal-packing assemblies
+    (4INS declares an author dimer and a PISA dodecamer), so they are used only as a fallback.
+    """
+    biomolecules, current = [], None
+    for line in lines:
+        if not line.startswith("REMARK 350"):
+            continue
+        body = line[11:].strip()
+        if body.startswith("BIOMOLECULE:"):
+            if current is not None:
+                biomolecules.append(current)
+            current = {"label": None, "author": False, "chains": [], "rows": []}
+        elif current is None:
+            continue
+        elif "AUTHOR DETERMINED BIOLOGICAL UNIT:" in body:
+            current["label"], current["author"] = body.split(":", 1)[1].strip(), True
+        elif "SOFTWARE DETERMINED QUATERNARY STRUCTURE:" in body and not current["author"]:
+            current["label"] = body.split(":", 1)[1].strip()
+        elif body.startswith(("APPLY THE FOLLOWING TO CHAINS:", "AND CHAINS:")):
+            current["chains"] += [c.strip() for c in body.split(":", 1)[1].split(",") if c.strip()]
+        elif body.startswith("BIOMT"):
+            try:
+                current["rows"].append([float(x) for x in body.split()[2:6]])
+            except ValueError:
+                pass
+    if current is not None:
+        biomolecules.append(current)
+
+    for b in biomolecules:                              # group the BIOMT rows into 3x4 operators
+        b["operators"] = [np.array(b["rows"][i:i + 3]) for i in range(0, len(b["rows"]) - 2, 3)]
+        b.pop("rows")
+    return [b for b in biomolecules if b["chains"]]
+
+
+def _chosen_biomolecule(lines: list[str]) -> dict | None:
+    biomolecules = _biomolecules(lines)
+    if not biomolecules:
+        return None
+    return next((b for b in biomolecules if b["author"]), biomolecules[0])
+
+
+def build_biological_assembly(pdb_file: str, output_pdb: str) -> dict | None:
+    """
+    Writes the declared biological assembly: every chain of the chosen biomolecule, once per REMARK 350 BIOMT
+    operator, with unique chain IDs and the SEQRES/SEQADV records duplicated to match.
+
+    The asymmetric unit is a crystallographic object, and simulating it as deposited is only right when the
+    two coincide. Both ways of being wrong are silent: in 1STP the asymmetric unit is one chain but
+    streptavidin is a tetramer whose biotin site is completed by Trp120 of the neighbouring subunit (3.70 A
+    away once the operators are applied), so the deposited file alone has a pocket missing a wall; 1BEB
+    deposits two chains and declares two SEPARATE monomers, so simulating the file invents an interface that
+    does not exist in solution. This runs only when the user asks for it with --assembly - DynaMate does not
+    decide on its own that a deposited file is the wrong thing to simulate.
+
+    Two deliberate simplifications, both documented in the returned summary:
+      - ATOM records are copied for every operator, HETATM records only for the FIRST (identity) copy. Only
+        one ligand is simulated, so the other subunits are apo; the crystal ions and waters follow the same
+        rule rather than being multiplied into symmetry-related positions.
+      - the first copy keeps the deposited chain IDs, so its SEQRES, SEQADV and ligand records are unchanged.
+
+    The output is an ordinary multi-chain PDB file, which is the point: every later step (metal detection,
+    PDBFixer, capping against SEQRES, mutation detection, tleap) reads it without knowing an expansion
+    happened. Returns None when the file declares no assembly, or when it already matches the deposited file.
+    """
+    with open(pdb_file) as f:
+        lines = f.read().splitlines()
+    chosen = _chosen_biomolecule(lines)
+    if chosen is None:
+        return None
+    operators = chosen["operators"] or [np.hstack([np.eye(3), np.zeros((3, 1))])]
+    wanted = set(chosen["chains"])
+    chains_in_file = sorted({line[21] for line in lines if line.startswith("ATOM")})
+    if len(operators) == 1 and wanted == set(chains_in_file):
+        return None                                     # the deposited file already is the assembly
+
+    # chain of the deposited file + copy index -> chain ID of the assembly. Heterogen-only chains count as
+    # taken even though they are never expanded: handing one of their identifiers to a protein copy would
+    # merge the copy with the waters that already use it.
+    taken = {line[21] for line in lines if line.startswith(("ATOM", "HETATM"))}
+    free = [c for c in CHAIN_ID_POOL if c not in taken]
+    mapping = {}
+    for copy in range(len(operators)):
+        for chain in chosen["chains"]:
+            if copy == 0:
+                mapping[(chain, copy)] = chain
+            elif free:
+                mapping[(chain, copy)] = free.pop(0)
+    if len(mapping) < len(operators) * len(chosen["chains"]):
+        logger.warning("Not enough free chain identifiers to build the biological assembly")
+        return None
+
+    header, serial = [], 0
+    for line in lines:                                  # keep the header, minus what the expansion invalidates
+        if line.startswith(("SEQRES", "SEQADV", "SSBOND", "CONECT", "MASTER", "END", "ATOM", "HETATM", "TER",
+                            "ANISOU")):
+            continue
+        header.append(line)
+    # One copy of SEQRES/SEQADV per new chain, so that capping against the sequence and SEQADV still work. The
+    # records of one chain MUST stay contiguous: the PDB reader starts a new sequence whenever the chain
+    # identifier changes, so interleaving the copies would split each sequence into unusable fragments.
+    for record, column in (("SEQRES", 11), ("SEQADV", 16)):   # chain identifier column of each record type
+        for (chain, _), new_chain in sorted(mapping.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+            for line in lines:
+                if line.startswith(record) and line[column] == chain:
+                    header.append(line[:column] + new_chain + line[column + 1:])
+
+    def transformed(line, copy, rotation, translation):
+        nonlocal serial
+        xyz = rotation @ np.array([float(line[30:38]), float(line[38:46]), float(line[46:54])]) + translation
+        serial += 1
+        return (f"{line[:6]}{serial:5d}{line[11:21]}{mapping[(line[21], copy)]}{line[22:30]}"
+                f"{xyz[0]:8.3f}{xyz[1]:8.3f}{xyz[2]:8.3f}{line[54:]}")
+
+    body = []
+    for copy, operator in enumerate(operators):
+        rotation, translation = operator[:, :3], operator[:, 3]
+        # ATOM and HETATM are written in separate, chain-by-chain blocks, each closed by TER, so that the
+        # protein of a chain is never read as one chain together with the heterogens that follow it
+        for record in ("ATOM", "HETATM"):
+            if record == "HETATM" and copy > 0:         # only the first copy carries the ligand, ions, waters
+                continue
+            for chain in chosen["chains"]:
+                block = [transformed(line, copy, rotation, translation) for line in lines
+                         if line.startswith(record) and line[21] == chain]
+                if block:
+                    body += block + ["TER"]
+    # Heterogens on a chain that holds no polymer at all - entries that park every water on a chain of its own
+    # - are kept once, untransformed: dropping them would silently lose the crystal waters, the kind of quiet
+    # deletion --assembly exists to avoid. Heterogens on a polymer chain that the assembly DISCARDS (the 5 SO4
+    # on chain B of 1BEB, the second Zn of 4INS) go with that chain: they belong to a subunit that is not part
+    # of the biological unit.
+    orphans = [line for line in lines
+               if line.startswith("HETATM") and line[21] not in wanted and line[21] not in chains_in_file]
+    if orphans:
+        serial_offset = serial
+        body += [f"{line[:6]}{serial_offset + i + 1:5d}{line[11:]}" for i, line in enumerate(orphans)] + ["TER"]
+        serial += len(orphans)
+
+    with open(output_pdb, "w") as out:
+        out.write("\n".join(header + body + ["END"]) + "\n")
+
+    summary = {
+        "label": chosen["label"] or "unstated",
+        "author_determined": chosen["author"],
+        "n_operators": len(operators),
+        "chains_in_file": len(chains_in_file),
+        "chains_in_assembly": len(mapping),
+        "chain_map": {f"{c}/copy{i}": n for (c, i), n in sorted(mapping.items(), key=lambda kv: kv[1])},
+    }
+    logger.info(f"Biological assembly ({summary['label']}) built from {pdb_file}: {summary['chains_in_file']} "
+                f"chain(s) expanded to {summary['chains_in_assembly']} by {len(operators)} BIOMT operator(s), "
+                f"written to {output_pdb}")
+    return summary
+
+
+def summarize_built_assembly(summary: dict | None) -> str:
+    """Report for the agent of the assembly that was built (build_biological_assembly)."""
+    if not summary:
+        return ""
+    source = "the depositor" if summary["author_determined"] else "structure-analysis software"
+    return (f"\n{ASSEMBLY_TAG}: --assembly was given, so the biological assembly was rebuilt before preparation "
+            f"instead of simulating the deposited file. {source} declares the biological unit to be "
+            f"{summary['label']}: the {summary['chains_in_file']} deposited chain(s) were expanded to "
+            f"{summary['chains_in_assembly']} by applying the {summary['n_operators']} REMARK 350 symmetry "
+            f"operator(s) ({summary['chain_map']}). Only the first copy carries the ligand, the crystal ions "
+            f"and the waters, so the other subunits are apo and the system has ONE ligand. Say in the final "
+            f"summary that the simulated system is the {summary['label']} biological assembly and not the "
+            f"deposited asymmetric unit, and that only one of the subunits is occupied.")
+
+
+def summarize_removed_heterogens(heterogens: list[dict]) -> str:
+    """Report for the agent of the heterogens deleted by fix_pdb_file (classify_removed_heterogens)."""
+    if not heterogens:
+        return ""
+    covalent = [h for h in heterogens if h["bonded_to"]]
+    free = [h for h in heterogens if not h["bonded_to"]]
+    additives = [h for h in free if h["name"] in constants.CRYSTALLISATION_ADDITIVES]
+    others = [h for h in free if h["name"] not in constants.CRYSTALLISATION_ADDITIVES]
+
+    message = ""
+    if covalent:
+        attachments = ", ".join(f"{h['label']} bonded to {h['bonded_to']} ({h['min_dist']:.2f} A)"
+                                for h in covalent)
+        message += (f"\n{HETEROGEN_COVALENT_TAG}: {len(covalent)} residue(s) covalently bonded to the protein "
+                    f"were deleted with the other heterogens: {attachments}. A covalently attached group is part "
+                    f"of the molecule, not a crystallisation additive, so the simulated system is the unmodified "
+                    f"protein (a glycan removed this way means it is simulated deglycosylated). DynaMate has no "
+                    f"parameters for such a group and cannot keep it. Report this to the user in the final "
+                    f"summary, naming each residue and the protein residue it was attached to, so that they can "
+                    f"judge whether it matters for their question.")
+    if others:
+        message += (f"\n{HETEROGEN_REMOVED_TAG}: {', '.join(h['label'] for h in others)} removed from the "
+                    f"structure: cofactors and other heterogens are not simulated. Mention them in the final "
+                    f"summary.")
+    if additives:
+        counts = defaultdict(int)
+        for h in additives:
+            counts[h["name"]] += 1
+        listed = ", ".join(f"{name} x{n}" if n > 1 else name for name, n in sorted(counts.items()))
+        message += (f"\n{HETEROGEN_REMOVED_TAG}: {listed} removed as crystallisation additives "
+                    f"(cryoprotectants, buffers, precipitants). This is expected and needs no action.")
+    return message
+
+
+def fix_pdb_file(input_pdb: str, fixed_pdb: str, mutations: list[dict] | None = None,
+                 ligand_name: str = None) -> tuple[list[str], list[dict]]:
     """
     This is a publically available API that fixes a PDB file using PDBFixer and writes the output to a new file. This
     function should only be called when the input PDB file is known to have  issues, otherwise it may introduce new problems.
     Actions applied:
+      - Substitutes the nonstandard residues PDBFixer knows (e.g. selenomethionine MSE -> MET), keeping the
+        coordinates of the residue
       - Removes heterogens (ligands, ions), keeps waters
       - Finds missing residues (from the SEQRES records)
       - Finds missing atoms
@@ -39,13 +317,45 @@ def fix_pdb_file(input_pdb: str, fixed_pdb: str, mutations: list[dict] | None = 
         input_pdb (str): The path where the faulty PDB file is located.
         fixed_pdb (str): The path where we save the fixed PDB file.
         mutations (list[dict]): Engineered mutations to revert (from mutations.decide_mutations), or None.
-
+        ligand_name (str): Residue name of the ligand being simulated, which is extracted separately and so is
+            left out of the removed-heterogen report, or None.
+    Returns:
+        (substitutions, removed_heterogens): labels of the nonstandard residues that were substituted, e.g.
+        ["MSE A151 -> MET"], and the heterogens deleted (see classify_removed_heterogens).
     """
     # Load a PDB file
     fixer = PDBFixer(filename=input_pdb)
 
-    # Remove heterogens (ligands, ions) but keep water molecules
-    fixer.removeHeterogens(keepWater=True)
+    # Substitute the nonstandard residues (selenomethionine MSE -> MET, ...) BEFORE removing the heterogens: they are
+    # written as HETATM, so removeHeterogens would delete the whole residue, backbone included. With SEQRES records
+    # the deleted residue is then rebuilt from scratch as a "missing residue", which throws away its crystal
+    # coordinates (side chains several A away); without SEQRES it is not rebuilt at all and leaves a chain break that
+    # nothing reports and that tleap turns into a stretched peptide bond. Substituting first keeps every coordinate:
+    # only the selenium is replaced by a sulfur, at the shorter C-S bond length.
+    fixer.findNonstandardResidues()
+    # PDBFixer also lists residues whose standard name is their own (a glycosylated ASN, say): nothing is
+    # substituted there, so reporting it would only add noise.
+    substitutions = [f"{residue.name} {residue.chain.id}{residue.id} -> {new_name}"
+                     for residue, new_name in fixer.nonstandardResidues if residue.name != new_name]
+    fixer.replaceNonstandardResidues()
+    if substitutions:
+        logger.info(f"Nonstandard residues substituted by PDBFixer: {', '.join(substitutions)}")
+
+    # Remove heterogens (ligands, ions) but keep water molecules. The deleted residues are classified against the
+    # positions as they are now, BEFORE the deletion: removeHeterogens returns the Residue objects it dropped, and
+    # a covalently attached one (an N-linked glycan, say) silently changes the system that is simulated.
+    pre_positions = fixer.positions
+    pre_topology = fixer.topology
+    dropped = fixer.removeHeterogens(keepWater=True)
+    removed_heterogens = classify_removed_heterogens(pre_topology, pre_positions, dropped, ligand_name=ligand_name)
+    for heterogen in removed_heterogens:
+        if heterogen["bonded_to"]:
+            logger.warning(f"{HETEROGEN_COVALENT_TAG}: {heterogen['label']} is covalently bonded to "
+                           f"{heterogen['bonded_to']} ({heterogen['min_dist']:.2f} A) and was removed with the "
+                           f"other heterogens")
+    if removed_heterogens:
+        logger.info(f"Heterogens removed by PDBFixer: "
+                    f"{', '.join(h['label'] for h in removed_heterogens)}")
 
     # Identify missing residues on the crystal sequence (SEQRES): after a mutation the sequences would no longer match
     # and PDBFixer would silently skip the chain
@@ -77,7 +387,7 @@ def fix_pdb_file(input_pdb: str, fixed_pdb: str, mutations: list[dict] | None = 
     with open(fixed_pdb, "w") as out:
         PDBFile.writeFile(fixer.topology, fixer.positions, out, keepIds=True)
 
-    return f"Fixed original PDB file {input_pdb} and saved to new file {fixed_pdb}"
+    return substitutions, removed_heterogens
 
 
 def fetch_and_save_pdb(sandbox_dir: str, pdb_id: str, output_pdb: str) -> str:
@@ -150,8 +460,260 @@ def check_pdb_ligand(sandbox_dir: str, pdb_id: str, ligand_name: str = None) -> 
 
     return "PDB file check completed successfully."
 
+def find_metal_sites(pdb_file: str, ligand_name: str | None = None) -> list[dict]:
+    """
+    Finds the metal ions of the ORIGINAL crystal structure and the protein residues that coordinate them.
+
+    This must be called before fix_pdb_file: PDBFixer removes every heterogen except water, so the metals are
+    gone from the prepared structure. classify_metal_sites then decides, from the element and from the elements
+    of the coordinating atoms found here, which ions are put back into the structure given to tleap.
+
+    Args:
+        pdb_file (str): The original PDB file ({pdb_id}.pdb), with its HETATM records.
+        ligand_name (str): The ligand being simulated, whose atoms count as coordinating atoms.
+    Returns:
+        One dict per metal ion: element, resname, chain, resseq, its HETATM line, the coordinating atoms
+        (with their elements) and the number of coordinating waters.
+    """
+    metals, protein_atoms, waters = [], [], []
+    with open(pdb_file) as f:
+        for line in f:
+            if not line.startswith(("ATOM", "HETATM")):
+                continue
+            altloc = line[16]
+            if altloc not in (" ", "A"):                      # only the first alternate conformation
+                continue
+            resname = line[17:20].strip()
+            element = (line[76:78].strip() or line[12:16].strip()[:2]).upper()
+            try:
+                xyz = (float(line[30:38]), float(line[38:46]), float(line[46:54]))
+            except ValueError:
+                continue
+            label = f"{resname} {line[21]}{line[22:26].strip()}"
+            # A metal is a single-atom heterogen whose element is in the table (excludes e.g. the SE of MSE)
+            if line.startswith("HETATM") and element in constants.METAL_ELEMENTS and resname == element:
+                metals.append({"element": element, "resname": resname, "chain": line[21],
+                               "resseq": line[22:26].strip(), "xyz": xyz, "label": label, "line": line})
+            elif resname in constants.METAL_IGNORE_RESNAMES:
+                waters.append(xyz)
+            elif line.startswith("ATOM") or resname == ligand_name:
+                protein_atoms.append({"xyz": xyz, "label": label, "atom": line[12:16].strip(), "element": element})
+
+    for metal in metals:
+        partners, donor_elements, n_water = [], set(), 0
+        for atom in protein_atoms:
+            d = sum((metal["xyz"][k] - atom["xyz"][k]) ** 2 for k in range(3)) ** 0.5
+            if d <= constants.METAL_COORDINATION_DIST_A:
+                partners.append(f"{atom['label']} {atom['atom']} ({d:.1f} A)")
+                donor_elements.add(atom["element"])
+        for xyz in waters:
+            d = sum((metal["xyz"][k] - xyz[k]) ** 2 for k in range(3)) ** 0.5
+            if d <= constants.METAL_COORDINATION_DIST_A:
+                n_water += 1
+        metal["partners"] = partners
+        metal["donor_elements"] = donor_elements
+        metal["n_water"] = n_water
+    return metals
+
+
+def classify_metal_sites(metals: list[dict], no_metals: bool = False) -> list[dict]:
+    """
+    Decides, for each metal ion found by find_metal_sites, whether it is kept in the simulation.
+
+    An ion is kept when the non-bonded 12-6 model it would be given is able to describe its site: the ion must be
+    a hard, closed-shell cation (constants.METAL_NONBONDED_ELEMENTS) and every protein or ligand atom coordinating
+    it must be an oxygen (constants.METAL_HARD_DONOR_ELEMENTS). Those sites are held together by electrostatics
+    and are reproduced well by a point charge with a fitted Lennard-Jones radius. Any other ion - a transition
+    metal, or a hard ion with a nitrogen or sulfur donor - needs a bonded or a polarizable model to stay in place,
+    so it is removed and the user is told rather than being given a site that quietly falls apart.
+
+    With no_metals (--no-metals) every ion is removed whatever its site. That is wanted when several structures
+    are simulated together and compared: the crystals of a series are rarely of the same date and quality, so the
+    same ion is modelled in some entries and missing from others, and keeping each file's ions would give the
+    systems different compositions. Removing all of them makes the series uniform, at the cost of simulating every
+    structure as the apo protein.
+
+    Args:
+        metals (list[dict]): The output of find_metal_sites.
+        no_metals (bool): --no-metals: remove every ion, including those the non-bonded model would describe well.
+    Returns:
+        The same dicts, each with "keep" (bool) and "reason" (str) added.
+    """
+    for m in metals:
+        other = sorted(e for e in m["donor_elements"] if e not in constants.METAL_HARD_DONOR_ELEMENTS)
+        if no_metals:
+            m["keep"], m["reason"] = False, ("removed at the user's request (--no-metals), whatever its site: the "
+                                             "ions of the structures being compared are left out so that every "
+                                             "system has the same composition")
+        elif m["element"] not in constants.METAL_NONBONDED_ELEMENTS:
+            m["keep"], m["reason"] = False, (f"{m['element']} is a transition or soft metal: its bonds to the "
+                                             f"protein are partly covalent and a non-bonded model cannot hold it "
+                                             f"in the site")
+        elif other:
+            m["keep"], m["reason"] = False, (f"coordinated by {'/'.join(other)} as well as oxygen: a "
+                                             f"{'/'.join(other)}-donor site needs a bonded model")
+        elif (constants.METAL_ELEMENTS[m["element"]] == 1
+              and len(m["partners"]) < constants.METAL_MONOVALENT_MIN_DONORS):
+            m["keep"], m["reason"] = False, (f"monovalent ion held by {len(m['partners'])} protein atom(s), so it "
+                                             f"comes from the crystallisation buffer rather than from a site: the "
+                                             f"ionic strength of the solution is set by gmx genion instead")
+        else:
+            m["keep"], m["reason"] = True, ("hard closed-shell ion in an oxygen-only site: described by the "
+                                            "non-bonded 12-6 model of Li & Merz")
+    return metals
+
+
+def summarize_metal_sites(metals: list[dict], no_metals: bool = False) -> str:
+    """Message appended to the prepare_pdb_file_ligand output: which metal ions are kept and which are removed."""
+    if not metals:
+        return ""
+
+    def describe(m):
+        coord = ", ".join(m["partners"]) if m["partners"] else ("no protein atom within "
+                                                                f"{constants.METAL_COORDINATION_DIST_A} A")
+        water = f" and {m['n_water']} water molecule(s)" if m["n_water"] else ""
+        return f"  - {m['label']}: coordinated by {coord}{water}; {m['reason']}"
+
+    kept = [m for m in metals if m["keep"]]
+    removed = [m for m in metals if not m["keep"]]
+    message = ""
+
+    if kept:
+        message += (f"\n{METAL_KEPT_TAG}: {len(kept)} metal ion(s) of the crystal structure are kept in the "
+                    f"simulation, with the Amber non-bonded 12-6 parameters for TIP3P water:\n"
+                    + "\n".join(describe(m) for m in kept) +
+                    "\nThey are saved to a separate file and are added back to the structure by "
+                    "protonate_protein, after PDB2PQR has run. Do not try to add them yourself. Tell the user "
+                    "which ions are kept and that they are described by a non-bonded model, so their "
+                    "coordination geometry is not restrained.")
+
+    if removed:
+        buried = [m for m in removed if len(m["partners"]) >= 2]
+        severity = (f"{len(buried)} of them {'is' if len(buried) == 1 else 'are'} coordinated by 2 or more protein "
+                    f"atoms, so it is structural or catalytic: the simulation is of the apo protein and the site "
+                    f"will distort. " if buried else "They are surface ions, so the effect is probably small. ")
+        cause = ("at the user's request (--no-metals), so that every structure of a series is simulated with the "
+                 "same composition" if no_metals else "because no reliable model for them is available in DynaMate")
+        message += (f"\n{METAL_WARNING_TAG}: {len(removed)} metal ion(s) of the crystal structure were removed, "
+                    f"{cause}:\n"
+                    + "\n".join(describe(m) for m in removed) +
+                    f"\n{severity}You MUST tell the user which metal ions were removed, which residues "
+                    f"coordinated them, and that the simulation does not contain them.")
+    return message
+
+
+def summarize_nonstandard_residues(substitutions: list[str]) -> str:
+    """Message appended to the prepare_pdb_file_ligand output: which nonstandard residues PDBFixer substituted."""
+    if not substitutions:
+        return ""
+    return (f"\n{NONSTANDARD_TAG}: {len(substitutions)} nonstandard residue(s) of the crystal structure were "
+            f"replaced by the standard residue they stand for, keeping their coordinates:\n"
+            + "\n".join(f"  - {sub}" for sub in substitutions) +
+            "\nSelenomethionine (MSE) is the usual case: the selenium is a crystallographic labelling of a "
+            "methionine, the protein itself carries a sulfur, and the force field has no selenium parameters. "
+            "Tell the user which residues were substituted.")
+
+
+def write_metal_file(metals: list[dict], metal_pdb: str) -> int:
+    """
+    Writes the HETATM records of the kept metal ions to metal_pdb, so that protonate_protein can add them back to
+    the structure after PDB2PQR has run (PDB2PQR drops them, and they must not be protonated). The lines are
+    copied from the original PDB file, so the ions keep their crystal coordinates: nothing moves the protein
+    between the original file and tleap, the box is only built afterwards by GROMACS.
+
+    Args:
+        metals (list[dict]): The output of classify_metal_sites.
+        metal_pdb (str): File to write ({pdb_id}_metals.pdb). Removed if no ion is kept.
+    Returns:
+        Number of ions written.
+    """
+    kept = [m for m in metals if m["keep"]]
+    if not kept:
+        Path(metal_pdb).unlink(missing_ok=True)
+        return 0
+    with open(metal_pdb, "w") as f:
+        for m in kept:
+            f.write(m["line"] if m["line"].endswith("\n") else m["line"] + "\n")
+        f.write("END\n")
+    logger.info(f"{len(kept)} metal ion(s) written to {metal_pdb}: {', '.join(m['label'] for m in kept)}")
+    return len(kept)
+
+
+def add_metal_ions(metal_pdb: str, pdb_file: str) -> int:
+    """
+    Appends the kept metal ions of metal_pdb to pdb_file, after the protein chains and before the crystal waters,
+    each followed by a TER record so tleap treats it as its own residue. The ions are renumbered after the last
+    residue (and atom) of pdb_file, and their residue name is left unchanged: it is the element symbol, which is
+    the name of the unit in the Amber atomic_ions.lib that leaprc.water.tip3p loads. The file is overwritten.
+
+    Args:
+        metal_pdb (str): File written by write_metal_file ({pdb_id}_metals.pdb).
+        pdb_file (str): PDB file the ions are added to ({pdb_id}_pdb2pqr.pdb).
+    Returns:
+        Number of ions added.
+    """
+    if not Path(metal_pdb).exists():
+        return 0
+    with open(metal_pdb) as f:
+        metal_lines = [line for line in f if line.startswith(("ATOM", "HETATM"))]
+    if not metal_lines:
+        return 0
+
+    with open(pdb_file) as f:
+        lines = f.readlines()
+    atom_lines = [line for line in lines if line.startswith(("ATOM", "HETATM"))]
+    serial = int(atom_lines[-1][6:11]) if atom_lines else 0
+    resid = int(atom_lines[-1][22:26]) if atom_lines else 0
+
+    new_lines = []
+    for line in metal_lines:
+        serial += 1
+        resid += 1
+        new_lines.append(f"HETATM{serial % 100000:5d}{line[11:22]}{resid % 10000:4d}{line[26:].rstrip()}\n")
+        new_lines.append("TER\n")
+
+    # Insert before END (or at the end of the file if there is no END record), i.e. before the crystal waters,
+    # which protonate_protein adds afterwards: the order of [ molecules ] in the topology follows the file
+    end_idx = next((i for i, line in enumerate(lines) if line.startswith(("END", "ENDMDL"))), len(lines))
+    if end_idx > 0 and not lines[end_idx - 1].endswith("\n"):
+        lines[end_idx - 1] += "\n"
+    with open(pdb_file, "w") as f:
+        f.writelines(lines[:end_idx] + new_lines + lines[end_idx:])
+
+    logger.info(f"{len(metal_lines)} metal ion(s) from {metal_pdb} added to {pdb_file}")
+    return len(metal_lines)
+
+
+def apply_biological_assembly(sandbox_dir: str, pdb_id: str) -> str:
+    """
+    --assembly: replaces the downloaded coordinate file with its declared biological assembly, in place.
+
+    The deposited file is kept as {pdb_id}_deposited.pdb and the expansion is also written to
+    {pdb_id}_assembly.pdb, so the provenance stays on disk and the scorer can tell that a rebuild happened.
+    {pdb_id}.pdb then IS the assembly, which is what keeps the change contained: every later step reads it as
+    an ordinary multi-chain structure and needs no flag of its own. Re-running is safe - the deposited file,
+    once saved, is always the source of the expansion.
+    """
+    deposited = Path(sandbox_dir) / f"{pdb_id}_deposited.pdb"
+    working = Path(sandbox_dir) / f"{pdb_id}.pdb"
+    source = deposited if deposited.exists() else working
+    try:
+        summary = build_biological_assembly(str(source), f"{sandbox_dir}/{pdb_id}_assembly.pdb")
+    except (OSError, ValueError, IndexError) as e:
+        logger.warning(f"Biological assembly could not be built for {pdb_id}: {e}")
+        return (f"\nNOTE: --assembly was given but the biological assembly of {pdb_id} could not be built ({e}), "
+                f"so the deposited file is simulated as it is. Say so in the final summary.")
+    if summary is None:
+        return (f"\nNOTE: --assembly was given, but the deposited file of {pdb_id} already IS the declared "
+                f"biological assembly (or the entry declares none), so nothing was expanded.")
+    if not deposited.exists():
+        shutil.copyfile(working, deposited)
+    shutil.copyfile(f"{sandbox_dir}/{pdb_id}_assembly.pdb", working)
+    return summarize_built_assembly(summary)
+
+
 def prepare_pdb_file_ligand(sandbox_dir: str, pdb_id: str, ph: float, ligand_name: str = None, test: bool = False,
-                            mutation: bool = False) -> str:
+                            mutation: bool = False, no_metals: bool = False, assembly: bool = False) -> str:
     """
     Takes input PDB file. Fixes it with PDBFixer, removes HETATM, CONECT and MASTER lines and saves the protein to {pdb_id}_prepared.pdb.
     The protein is protonated later, after capping, by protonate_protein.
@@ -164,13 +726,38 @@ def prepare_pdb_file_ligand(sandbox_dir: str, pdb_id: str, ph: float, ligand_nam
         ligand_name (str): Optional: the name of the ligand if a protein-ligand complex should be simulated.
         test (bool): test run: with mutation, engineered mutations are reverted without prompt, except those clashing with the ligand.
         mutation (bool): --mutation: the user chooses which engineered mutations to revert (default: kept, only reported).
+        assembly (bool): --assembly: rebuild the REMARK 350 biological assembly before preparing, instead of
+            simulating the deposited asymmetric unit. Only the first copy keeps the ligand.
     """
+    # --assembly rewrites {pdb_id}.pdb itself, so it has to run before anything else reads that file
+    assembly_summary = apply_biological_assembly(sandbox_dir, pdb_id) if assembly else ""
+
     # Engineered mutations (SEQADV): kept by default; with --mutation the user chooses which ones to revert
     lig = ligand_name if ligand_name not in (None, "XXX", "None", "None_h") else None
     mutations_to_revert, mutation_summary = decide_mutations(sandbox_dir, pdb_id, lig, test=test, mutation=mutation)
 
+    # Metal ions must be found before fix_pdb_file, which removes every heterogen except water
+    try:
+        metals = find_metal_sites(f"{sandbox_dir}/{pdb_id}.pdb", ligand_name=lig)
+    except OSError as e:
+        logger.warning(f"Metal ions could not be checked in {pdb_id}.pdb: {e}")
+        metals = []
+    classify_metal_sites(metals, no_metals=no_metals)
+    metal_summary = summarize_metal_sites(metals, no_metals=no_metals)
+    n_kept = write_metal_file(metals, f"{sandbox_dir}/{pdb_id}_metals.pdb")
+    removed = [m for m in metals if not m["keep"]]
+    if removed:
+        logger.warning(f"{METAL_WARNING_TAG}: {', '.join(m['label'] for m in removed)} removed from {pdb_id}.pdb "
+                       f"({'; '.join(m['reason'] for m in removed)})")
+    if n_kept:
+        logger.info(f"{METAL_KEPT_TAG}: {n_kept} ion(s) kept with the Amber non-bonded 12-6 model")
+
     # Fix PDB file if necessary
-    fix_pdb_file(f"{sandbox_dir}/{pdb_id}.pdb", f"{sandbox_dir}/{pdb_id}_fixed.pdb", mutations=mutations_to_revert)
+    substitutions, removed_heterogens = fix_pdb_file(
+        f"{sandbox_dir}/{pdb_id}.pdb", f"{sandbox_dir}/{pdb_id}_fixed.pdb",
+        mutations=mutations_to_revert, ligand_name=lig)
+    nonstandard_summary = summarize_nonstandard_residues(substitutions)
+    heterogen_summary = summarize_removed_heterogens(removed_heterogens)
 
     # Prepare PDB
     with (
@@ -197,7 +784,7 @@ def prepare_pdb_file_ligand(sandbox_dir: str, pdb_id: str, ph: float, ligand_nam
 
         if num_ligands == 0:
             logger.info(f"Ligand {ligand_name} not found in PDB file {sandbox_dir}/{pdb_id}.pdb. You can either proceed without a ligand, check the ligand name provided or check the PDB file.")
-            return f"Ligand {ligand_name} not found in PDB file {sandbox_dir}/{pdb_id}.pdb. You can either proceed without a ligand, check the ligand name provided or check the PDB file.\n{mutation_summary}"
+            return f"Ligand {ligand_name} not found in PDB file {sandbox_dir}/{pdb_id}.pdb. You can either proceed without a ligand, check the ligand name provided or check the PDB file.\n{assembly_summary}{mutation_summary}{metal_summary}{heterogen_summary}"
 
         # CASE 1: only one ligand
         if num_ligands == 1:
@@ -256,12 +843,12 @@ def prepare_pdb_file_ligand(sandbox_dir: str, pdb_id: str, ph: float, ligand_nam
             message = f"Successfully Prepared PDB structure with a ligand and saved the extracted protein PDB file to {sandbox_dir}/{pdb_id}_prepared.pdb and the protonated ligand to {sandbox_dir}/{ligand_name}_h.sdf and {sandbox_dir}/{ligand_name}_h.pdb. Ligand was protonated at pH={ph} and atom names were cleaned (renumbered). The protonation decision is logged in {ligand_name}_h_protonation.json.\n{protonation_report}"
         else:
             message = f"Successfully Prepared PDB structure with {num_ligands} ligands and saved the extracted protein PDB file to {sandbox_dir}/{pdb_id}_prepared.pdb and the {num_ligands} protonated ligand PDB files to {sandbox_dir}/{list_protonated_files}. This list of {num_ligands} protonated files: {list_protonated_files} is IMPORTANT and should be the input parameter for future functions. Ligands were protonated at pH={ph} (.sdf and .pdb files) and atom names were cleaned (renumbered). Only the first ligand is simulated, its protonation decision is logged in {Path(list_protonated_files[0]).stem}_protonation.json.\n{protonation_report}"
-        message += f"\n{mutation_summary}"
+        message += f"\n{assembly_summary}{mutation_summary}{metal_summary}{nonstandard_summary}{heterogen_summary}"
         logger.info(message)
         return message
 
 
-    return f"Successfully Prepared PDB structure without a ligand and saved the extracted PDB file to {sandbox_dir}/{pdb_id}_prepared.pdb. The protein is not protonated yet: run add_caps and then protonate_protein.\n{mutation_summary}"
+    return f"Successfully Prepared PDB structure without a ligand and saved the extracted PDB file to {sandbox_dir}/{pdb_id}_prepared.pdb. The protein is not protonated yet: run add_caps and then protonate_protein.\n{assembly_summary}{mutation_summary}{metal_summary}{nonstandard_summary}{heterogen_summary}"
 
 # Residue names that differ from the SEQRES name after preparation/protonation
 SEQRES_EQUIVALENT_RESNAMES = {"HID": "HIS", "HIE": "HIS", "HIP": "HIS", "HSD": "HIS", "HSE": "HIS", "HSP": "HIS",
@@ -415,6 +1002,12 @@ def add_crystal_waters(water_source_pdb: str, pdb_file: str) -> int:
 
 
 UNCAPPED_WARNING_TAG = "WARNING: PROTEIN NOT CAPPED"
+METAL_WARNING_TAG = "WARNING: METAL IONS REMOVED"
+METAL_KEPT_TAG = "NOTE: METAL IONS KEPT"
+NONSTANDARD_TAG = "NOTE: NONSTANDARD RESIDUES SUBSTITUTED"
+ASSEMBLY_TAG = "NOTE: BIOLOGICAL ASSEMBLY REBUILT"
+HETEROGEN_COVALENT_TAG = "WARNING: COVALENT HETEROGENS REMOVED"
+HETEROGEN_REMOVED_TAG = "NOTE: HETEROGENS REMOVED"
 
 
 def add_caps(sandbox_dir: str, input_pdb: str, pdb_id: str) -> str:
@@ -702,6 +1295,11 @@ def protonate_protein(sandbox_dir: str, input_pdb: str, pdb_id: str, ph: float) 
     # Make sure each chain end is followed by a TER record for tleap
     n_ter = insert_ter_after_chain_ends(f"{sandbox_dir}/{pdb_output}")
 
+    # Add back the metal ions kept by classify_metal_sites. They must come after PDB2PQR (which drops them and
+    # would have nothing to protonate) and before the crystal waters, so that the protein, the ions and the
+    # waters appear in the topology in the order GROMACS expects
+    n_metals = add_metal_ions(f"{sandbox_dir}/{pdb_id}_metals.pdb", f"{sandbox_dir}/{pdb_output}")
+
     # Add back the crystal waters (removed by prepare_pdb_file_ligand), they are not protonated by PDB2PQR: tleap builds their hydrogens
     n_waters = 0
     fixed_pdb = f"{sandbox_dir}/{pdb_id}_fixed.pdb"
@@ -711,6 +1309,9 @@ def protonate_protein(sandbox_dir: str, input_pdb: str, pdb_id: str, ph: float) 
         logger.warning(f"{fixed_pdb} not found: no crystal waters added to {pdb_output}")
 
     message = f"Protein protonated at pH={ph} with PDB2PQR (PROPKA). Saved to {sandbox_dir}/{pdb_output} (input for run_tleap_protein, {n_ter} TER records, one per chain end) and {sandbox_dir}/{pqr_file}. {n_waters} crystal waters from {pdb_id}_fixed.pdb were added at the end of {pdb_output}."
+    if n_metals:
+        message += (f" {n_metals} metal ion(s) from {pdb_id}_metals.pdb were added back to {pdb_output} before the "
+                    f"waters; tleap parameterizes them from atomic_ions.lib.")
     if uncapped_input:
         message += (
             f"\n{UNCAPPED_WARNING_TAG}: the protonated protein comes from {input_pdb}, not from the add_caps output "

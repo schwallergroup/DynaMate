@@ -6,6 +6,7 @@ from src.tools.pdb_tools import prepare_pdb_file_ligand, add_caps, protonate_pro
 from src.tools.coding_tools import read_file, edit_file, list_files, find_input, grep_file
 from src.tools.RAG_tools import search_papers
 from src.tools.MMPBSA import run_gmxMMPBSA
+from src.tools.geometry_tools import measure_geometry
 from src import constants
 
 
@@ -28,6 +29,10 @@ TOOL_MAP = {
     "prepare_pdb_file_ligand": lambda s, i: prepare_pdb_file_ligand(
         s.sandbox_dir, i["pdb_id"], i["ph"], i["ligand_name"],
         test=getattr(s, "test_mode", False), mutation=getattr(s, "mutation", False),
+        # --no-metals: remove every crystal ion, so that the systems of a series all have the same composition
+        no_metals=getattr(s, "no_metals", False),
+        # --assembly: rebuild the REMARK 350 biological assembly first, so the rest of the pipeline is unchanged
+        assembly=getattr(s, "assembly", False),
     ),
     "add_caps": lambda s, i: add_caps(s.sandbox_dir, i["input_pdb"], i["pdb_id"]),
     "protonate_protein": lambda s, i: protonate_protein(s.sandbox_dir, i["input_pdb"], i["pdb_id"], i["ph"]),
@@ -64,6 +69,12 @@ TOOL_MAP = {
         n_replicas=getattr(s, "n_replicas", 1), test=getattr(s, "test_mode", False),
         # --mmpbsa: run even if some convergence criteria are not met (the user and the agent are told); otherwise ask the user
         run_if_not_converged=True if getattr(s, "mmpbsa", False) else None,
+    ),
+    # Geometric measurements (MDAnalysis, md.tpr + md.xtc of each replica)
+    "measure_geometry": lambda s, i: measure_geometry(
+        s.sandbox_dir, i["measurements"], begin_ns=i.get("begin_ns"), end_ns=i.get("end_ns"), step=i.get("step", 1),
+        threshold=i.get("threshold"), n_replicas=getattr(s, "n_replicas", 1),
+        structure=i.get("structure"), trajectory=i.get("trajectory"),
     ),
     # # RAG tools
     "search_papers": lambda _, i: search_papers(i["query"]),

@@ -270,16 +270,275 @@ def fix_last_atom_charge_ligand(sandbox_dir:str, ligand_name:str, expected_charg
     logger.info(f"Adjusted charge of last atom by {correction:+.8f} (qtot: {qtot:.6f} → {round(new_qtot):.6f})")
     logger.info(f"Written to: {out}")
 
+def renumber_residues_sequentially(pdb_file: str) -> int:
+    """
+    Renumbers the residues of the PDB file given to tleap 1..N in file order and clears their insertion codes.
+    The file is overwritten.
+
+    tleap resolves "PROT.<i>" against the residue numbers written in the PDB file, not against the position of
+    the residue in it. It renumbers a chain only when its numbers run backwards relative to the chain before,
+    and then continues from the highest number used so far. PDB2PQR can write the chains in one order and number
+    them in another (e.g. 1DWC: chains H, I, L written in that order but numbered L 1-31, H 32-290, I 291-301),
+    which shifts every index by the size of the chain it renumbers. The "bond" commands then point at residues
+    that have no SG atom, and tleap stops with "bond: Argument #1 is of type String". Numbering the file 1..N in
+    file order makes the residue number, the position in the file and the index tleap resolves the same number.
+
+    Args:
+        pdb_file (str): The PDB file passed to tleap ({pdb_id}_pdb2pqr.pdb).
+    Returns:
+        Number of residues renumbered.
+    """
+    with open(pdb_file) as f:
+        lines = f.readlines()
+
+    out, seen, n, changed = [], None, 0, 0
+    for line in lines:
+        if line.startswith(("ATOM", "HETATM")):
+            key = (line[21], line[22:27])
+            if key != seen:
+                seen = key
+                n += 1
+            if line[22:27] != f"{n % 10000:4d} ":
+                changed += 1
+            line = f"{line[:22]}{n % 10000:4d} {line[27:]}"
+        out.append(line)
+
+    if changed:
+        with open(pdb_file, "w") as f:
+            f.writelines(out)
+        logger.info(f"{n} residues of {pdb_file} renumbered 1..{n} in file order for tleap "
+                    f"({changed} atom records changed)")
+    return n
+
+
+def find_disulfides(pdb_file: str) -> tuple[list[tuple[int, int]], list[str], list[tuple[str, int, str]]]:
+    """
+    Finds the disulfide bridges of the structure that tleap will load.
+
+    tleap never creates disulfide bonds by itself: without an explicit "bond" command the two SG atoms stay
+    unbonded, the CYX residues keep an unsatisfied valence and the bridges break during minimization.
+
+    The bridges are detected geometrically (SG-SG closer than constants.SS_BOND_MAX_DIST_A) rather than from the
+    SSBOND records, because the residues have been renumbered by the preparation steps and terminal caps may have
+    been inserted. The returned indices are the sequential residue numbers that tleap gives the residues of the
+    unit (1-based, counted in file order; TER records do not reset them), which is what "PROT.<i>.SG" refers to.
+    That identity only holds if the file is numbered sequentially: "PROT.<i>" is resolved by tleap against the
+    residue numbers of the PDB file, and tleap only renumbers a chain whose numbers run backwards relative to the
+    previous one. renumber_residues_sequentially must therefore be run on the file first.
+
+    Args:
+        pdb_file (str): The PDB file passed to tleap ({pdb_id}_pdb2pqr.pdb).
+    Returns:
+        (pairs, report, non_cyx) where pairs are (tleap_index, tleap_index) tuples, report holds one readable
+        line per bridge, and non_cyx lists the (chain, resseq, icode) of bridged residues not named CYX.
+    """
+    residues: list[dict] = []
+    index_of: dict[tuple[str, str, str], int] = {}
+    sg_atoms: list[dict] = []
+
+    with open(pdb_file) as f:
+        for line in f:
+            if not line.startswith(("ATOM", "HETATM")):
+                continue
+            key = (line[21], line[22:26].strip(), line[26])      # chain, resSeq, iCode
+            if key not in index_of:
+                index_of[key] = len(residues) + 1                # tleap numbers the residues from 1, in file order
+                residues.append({"key": key, "resname": line[17:20].strip()})
+            if line[12:16].strip() == "SG":
+                sg_atoms.append({
+                    "index": index_of[key], "key": key, "resname": line[17:20].strip(),
+                    "xyz": (float(line[30:38]), float(line[38:46]), float(line[46:54])),
+                })
+
+    # Each SG can take part in at most one bridge: the pairs are formed from the shortest distances first
+    candidates = []
+    for i, a in enumerate(sg_atoms):
+        for b in sg_atoms[i + 1:]:
+            d = sum((a["xyz"][k] - b["xyz"][k]) ** 2 for k in range(3)) ** 0.5
+            if d <= constants.SS_BOND_MAX_DIST_A:
+                candidates.append((d, a, b))
+
+    pairs, report, non_cyx, used = [], [], [], set()
+    for d, a, b in sorted(candidates, key=lambda c: c[0]):
+        if a["index"] in used or b["index"] in used:
+            continue
+        used.update({a["index"], b["index"]})
+        pairs.append((a["index"], b["index"]))
+        report.append(f"{a['resname']} {a['key'][0]}{a['key'][1]}{a['key'][2].strip()} - "
+                      f"{b['resname']} {b['key'][0]}{b['key'][1]}{b['key'][2].strip()} ({d:.2f} A)")
+        for atom in (a, b):
+            if atom["resname"] != "CYX":
+                non_cyx.append(atom["key"])
+
+    return pairs, report, non_cyx
+
+
+def group_disulfide_linked_chains(pdb_file: str) -> list[str]:
+    """
+    Reorders the protein chains of the tleap input so that chains held together by a disulfide bridge follow each
+    other in the file. Solvent and ions keep their place at the end. The file is overwritten and renumbered.
+
+    An interchain bridge (the light chain of thrombin is tethered to the heavy chain by one) makes the two chains
+    a single molecule. ParmEd writes that molecule as one GROMACS [ moleculetype ], and writes the coordinate
+    file by walking the molecules and matching their atoms back to the structure. When the two chains are not
+    next to each other in the file, that match has to jump over an unrelated chain, the heuristic ParmEd uses
+    picks the wrong candidate atom and the .gro conversion fails with "Could not find <Atom ...>". Putting the
+    bonded chains next to each other keeps the atoms of each molecule contiguous and the conversion exact.
+
+    Args:
+        pdb_file (str): The PDB file passed to tleap ({pdb_id}_pdb2pqr.pdb), already renumbered.
+    Returns:
+        The chain order written, or an empty list if the file was left unchanged.
+    """
+    ss_pairs, _, _ = find_disulfides(pdb_file)
+    if not ss_pairs:
+        return []
+
+    # Chain of each residue, counted exactly as find_disulfides counts them
+    chain_of: dict[int, str] = {}
+    blocks: dict[str, list[str]] = {}
+    order: list[str] = []
+    tail: list[str] = []
+    seen, index = None, 0
+    with open(pdb_file) as f:
+        lines = f.readlines()
+    for line in lines:
+        if not line.startswith(("ATOM", "HETATM")):
+            continue
+        key = (line[21], line[22:26], line[26])
+        if key != seen:
+            seen = key
+            index += 1
+            chain_of[index] = line[21]
+        resname = line[17:20].strip()
+        if resname in constants.METAL_IGNORE_RESNAMES or resname in constants.METAL_ELEMENTS:
+            tail.append(line)                       # crystal waters and kept ions stay at the end
+            continue
+        chain = line[21]
+        if chain not in blocks:
+            blocks[chain] = []
+            order.append(chain)
+        blocks[chain].append(line)
+
+    # Connected components of the chain graph, chains and components in order of first appearance
+    linked: dict[str, set[str]] = {c: set() for c in order}
+    for i, j in ss_pairs:
+        a, b = chain_of.get(i), chain_of.get(j)
+        if a in linked and b in linked and a != b:
+            linked[a].add(b)
+            linked[b].add(a)
+
+    new_order, placed = [], set()
+    for chain in order:
+        if chain in placed:
+            continue
+        component, queue = [], [chain]
+        while queue:
+            c = queue.pop(0)
+            if c in placed:
+                continue
+            placed.add(c)
+            component.append(c)
+            queue += [n for n in order if n in linked[c] and n not in placed]
+        new_order += component
+    if new_order == order:
+        return []
+
+    out = []
+    for chain in new_order:
+        out += blocks[chain]
+        out.append("TER\n")
+    out += tail + ["TER\n", "END\n"]
+    with open(pdb_file, "w") as f:
+        f.writelines(out)
+    renumber_residues_sequentially(pdb_file)
+    logger.info(f"Chains of {pdb_file} reordered {''.join(order)} -> {''.join(new_order)} so that the chains "
+                f"joined by an interchain disulfide bridge are contiguous")
+    return new_order
+
+
+def count_crystal_ssbonds(pdb_file: str) -> int:
+    """Number of SSBOND records of the original PDB file, used to check that no bridge was missed."""
+    try:
+        with open(pdb_file) as f:
+            return sum(1 for line in f if line.startswith("SSBOND"))
+    except OSError:
+        return -1       # the original file is not available: no cross-check
+
+
+def rename_bridged_cys_to_cyx(pdb_file: str, residue_keys: list[tuple[str, str, str]]) -> int:
+    """
+    Renames the bridged cysteines CYS -> CYX and removes their HG, so that tleap uses the CYX template.
+    Only needed when PDB2PQR did not detect a bridge itself (it normally writes CYX).
+    """
+    keys = set(residue_keys)
+    out, renamed = [], 0
+    with open(pdb_file) as f:
+        for line in f:
+            if line.startswith(("ATOM", "HETATM")) and (line[21], line[22:26].strip(), line[26]) in keys:
+                if line[12:16].strip() in ("HG", "HG1"):
+                    continue                                      # the sulfur of a bridged cysteine carries no H
+                if line[17:20].strip() == "CYS":
+                    line = line[:17] + "CYX" + line[20:]
+                    renamed += 1
+            out.append(line)
+    with open(pdb_file, "w") as f:
+        f.writelines(out)
+    return renamed
+
+
 def run_tleap_protein(sandbox_dir: str, pdb_id: str, ligand_name=None) -> str:
     """
     Run tleap preparation for the protein file, regardless of whether there is a ligand or not.
     """
     logger.info("----- Protein parameterization (ff14SB) -----")
+
+    # "bond PROT.<i>.SG" is resolved by tleap against the residue numbers of the file, so they must be 1..N in
+    # file order: otherwise the bonds land on the wrong residues (see renumber_residues_sequentially)
+    pdb2pqr_file = f"{sandbox_dir}/{pdb_id}_pdb2pqr.pdb"
+    renumber_residues_sequentially(pdb2pqr_file)
+
+    # An interchain bridge merges two chains into one GROMACS molecule: they must be contiguous in the file
+    chain_order = group_disulfide_linked_chains(pdb2pqr_file)
+
+    # Disulfide bridges: tleap only creates them if they are given as explicit "bond" commands
+    ss_pairs, ss_report, non_cyx = find_disulfides(pdb2pqr_file)
+    if non_cyx:
+        n_renamed = rename_bridged_cys_to_cyx(pdb2pqr_file, non_cyx)
+        logger.warning(f"{n_renamed} bridged cysteine(s) were still named CYS in {pdb_id}_pdb2pqr.pdb "
+                       f"(PDB2PQR did not detect the bridge): renamed to CYX and their HG removed")
+        ss_pairs, ss_report, _ = find_disulfides(pdb2pqr_file)
+
+    n_crystal = count_crystal_ssbonds(f"{sandbox_dir}/{pdb_id}.pdb")
+    ss_warning = ""
+    if n_crystal > len(ss_pairs):
+        ss_warning = (f" WARNING: the original {pdb_id}.pdb has {n_crystal} SSBOND record(s) but only "
+                      f"{len(ss_pairs)} bridge(s) were found in the prepared structure: a cysteine may be in a "
+                      f"region that is missing from the crystal structure. Report this to the user.")
+        logger.warning(ss_warning.strip())
+    if ss_pairs:
+        logger.info(f"{len(ss_pairs)} disulfide bridge(s) detected and bonded in tleap: {'; '.join(ss_report)}")
+    else:
+        logger.info("No disulfide bridge detected in the prepared structure")
+
+    bond_commands = "".join(f"bond PROT.{i}.SG PROT.{j}.SG\n" for i, j in ss_pairs)
+
+    # Metal ions kept by classify_metal_sites: protonate_protein put them back into the PDB2PQR file. tleap gives
+    # them the non-bonded 12-6 parameters of atomic_ions.lib / frcmod.ions*_126_tip3p, which leaprc.water.tip3p
+    # already loads, so they need no bond command and no extra parameter file. They are only verified below.
+    metal_names = []
+    metal_pdb = Path(f"{sandbox_dir}/{pdb_id}_metals.pdb")
+    if metal_pdb.exists():
+        with open(metal_pdb) as f:
+            metal_names = [line[17:20].strip() for line in f if line.startswith(("ATOM", "HETATM"))]
+    if metal_names:
+        logger.info(f"{len(metal_names)} metal ion(s) in {pdb_id}_pdb2pqr.pdb: {', '.join(metal_names)}")
+
     with open(f"{sandbox_dir}/tleap_protein.in", "w") as file:
         file.write(f"""source leaprc.protein.ff14SB
 source leaprc.water.tip3p   # for TIP3P
 PROT = loadpdb {pdb_id}_pdb2pqr.pdb
-saveamberparm PROT {pdb_id}.prmtop {pdb_id}.inpcrd
+{bond_commands}saveamberparm PROT {pdb_id}.prmtop {pdb_id}.inpcrd
 savepdb PROT {pdb_id}_tleap.pdb
 quit
 """)
@@ -300,6 +559,40 @@ quit
         parmed_cm.save(f"{sandbox_dir}/{pdb_id}_tleap.gro", overwrite=True)
     except Exception as e:
         return f"ParmEd failed: {type(e).__name__}: {e}"
+
+    # The bridges must be in the topology: without them the SG atoms repel each other and the bridges break
+    n_ss_topology = sum(1 for b in parmed_cm.bonds if b.atom1.name == "SG" and b.atom2.name == "SG")
+    if n_ss_topology != len(ss_pairs):
+        logger.error(f"{len(ss_pairs)} disulfide bridge(s) were given to tleap but {n_ss_topology} SG-SG bond(s) "
+                     f"are present in {pdb_id}.prmtop")
+        return (f"tleap run failed with error: {len(ss_pairs)} disulfide bridge(s) were detected and written as "
+                f"bond commands in tleap_protein.in, but {pdb_id}.prmtop contains {n_ss_topology} SG-SG bond(s). "
+                f"The disulfide bridges would break during minimization. Bridges: {'; '.join(ss_report)}")
+
+    # The ions must be in the topology: a silently dropped ion would leave the site empty and the net charge wrong
+    n_metal_topology = sum(1 for r in parmed_cm.residues if len(r.atoms) == 1
+                           and r.atoms[0].name.upper() in constants.METAL_ELEMENTS)
+    metal_message = ""
+    if metal_names:
+        if n_metal_topology != len(metal_names):
+            logger.error(f"{len(metal_names)} metal ion(s) were in {pdb_id}_pdb2pqr.pdb but {n_metal_topology} "
+                         f"are present in {pdb_id}.prmtop")
+            return (f"tleap run failed with error: {len(metal_names)} metal ion(s) ({', '.join(metal_names)}) were "
+                    f"in {pdb_id}_pdb2pqr.pdb, but {pdb_id}.prmtop contains {n_metal_topology}. tleap did not "
+                    f"parameterize them. Inspect {sandbox_dir}/leap.log.")
+        charge = sum(constants.METAL_ELEMENTS[n.upper()] for n in metal_names)
+        metal_message = (f" {len(metal_names)} metal ion(s) kept and verified in the topology "
+                         f"({', '.join(metal_names)}, total charge {charge:+d}), with the Amber non-bonded 12-6 "
+                         f"parameters: they are free point charges, not bonded to the protein, so their "
+                         f"coordination geometry is not restrained and should be checked in the analysis.")
+
+    # Reported to the user in the final summary: which bridges were formed, and any that could not be
+    chain_message = (f" The chains were reordered to {', '.join(chain_order)} so that the chains joined by an "
+                     f"interchain disulfide bridge are contiguous: residues are numbered in that order in the "
+                     f"trajectory.") if chain_order else ""
+    ss_message = (f" {len(ss_pairs)} disulfide bridge(s) formed and verified in the topology: "
+                  f"{'; '.join(ss_report)}.{ss_warning}{chain_message}") if ss_pairs else (
+                  f" No disulfide bridge was detected in the structure.{ss_warning}")
     os.replace(f"{sandbox_dir}/{pdb_id}.top", f"{sandbox_dir}/topol.top")
     logger.info(f"ParmEd converted {prmtop_path} to {sandbox_dir}/topol.top and {sandbox_dir}/{pdb_id}_tleap.gro")
 
@@ -661,8 +954,11 @@ quit
 
         logger.info(f"Done. {len(output_lines)} atoms written to complex.gro. Backup saved to complex_backup.gro")
 
-        return f"tleap was run for the protein. Lines were added to topol.top. Protein-ligand complex created: {sandbox_dir}/complex.gro with {len(output_lines)} atoms. Backup saved to {sandbox_dir}/complex_backup.gro"
+        return (f"tleap was run for the protein. Lines were added to topol.top. Protein-ligand complex created: "
+                f"{sandbox_dir}/complex.gro with {len(output_lines)} atoms. Backup saved to {sandbox_dir}/complex_backup.gro."
+                f"{ss_message}{metal_message}")
 
     with open(f"{sandbox_dir}/{pdb_id}_tleap.gro", "r") as f:
         n_atoms = int(f.readlines()[1])
-    return f"tleap was run for the protein. Lines were added to topol.top. Protein-only system created: {sandbox_dir}/{pdb_id}_tleap.gro with {n_atoms} atoms."
+    return (f"tleap was run for the protein. Lines were added to topol.top. Protein-only system created: "
+            f"{sandbox_dir}/{pdb_id}_tleap.gro with {n_atoms} atoms.{ss_message}{metal_message}")
