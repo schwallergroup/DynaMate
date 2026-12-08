@@ -35,7 +35,6 @@ class _TrackedMessageList(list):
         self.full_log: List[Dict[str, Any]] = list(self)
 
         
-
     def append(self, item):
         super().append(item)
         self.full_log.append(item)
@@ -72,7 +71,10 @@ class BaseAgent(ABC):
 
         self.tool_schemas = None
         self.messages = _TrackedMessageList()
-        self.llm_cost = 0
+        self.llm_cost = 0.0
+        self.prompt_tokens = 0
+        self.completion_tokens = 0
+        self.n_llm_calls = 0
 
         self.logger = utils.get_class_logger(self.__class__.__name__, log_file=self.sandbox_dir / "run.log")
         # messages of the tool modules and all GROMACS outputs are also written to run.log (debugging)
@@ -153,6 +155,7 @@ class BaseAgent(ABC):
             ],
             max_tokens=constants.SUMMARY_OUTPUT_TOKENS,
         )
+        self._record_usage(summary_response)
 
         summary_text = summary_response.choices[0].message["content"]
 
@@ -257,11 +260,31 @@ class BaseAgent(ABC):
             tools=self.tool_schemas,
             tool_choice="auto",
         )
-        self.llm_cost += response._hidden_params["response_cost"]
+        self._record_usage(response)
 
         message = response.choices[0].message
 
         return message
+
+    def _record_usage(self, response) -> None:
+        """Accumulates the cost and token usage of one LLM response (main loop and summarization calls)."""
+        self.n_llm_calls += 1
+        # response_cost is None when LiteLLM has no price for the model
+        self.llm_cost += (getattr(response, "_hidden_params", None) or {}).get("response_cost") or 0.0
+        usage = getattr(response, "usage", None)
+        if usage is not None:
+            self.prompt_tokens += getattr(usage, "prompt_tokens", 0) or 0
+            self.completion_tokens += getattr(usage, "completion_tokens", 0) or 0
+
+    def usage_summary(self) -> dict:
+        """Cost and token usage of this agent, for the RUN_SUMMARY line of run.log."""
+        return {
+            "cost_usd": self.llm_cost,
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
+            "total_tokens": self.prompt_tokens + self.completion_tokens,
+            "n_llm_calls": self.n_llm_calls,
+        }
 
     def _prompt_llm(self, prompt):
         self.messages.append({"role": "user", "content": prompt})
@@ -271,6 +294,8 @@ class BaseAgent(ABC):
         final_logs = {
             "timestamp_final": utils.time_now(),
             "total_completion_cost": llm_cost,
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
         }
 
         utils.append_jsonl(final_logs, constants.JSON_LOG_FILE)

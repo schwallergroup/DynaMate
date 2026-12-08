@@ -6,7 +6,6 @@ from src.tools.pdb_tools import prepare_pdb_file_ligand, add_caps, protonate_pro
 from src.tools.coding_tools import read_file, edit_file, list_files, find_input, grep_file
 from src.tools.RAG_tools import search_papers
 from src.tools.MMPBSA import run_gmxMMPBSA
-from src.tools.geometry_tools import measure_geometry
 from src import constants
 
 

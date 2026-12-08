@@ -1,4 +1,6 @@
 import os
+import json
+import time
 import glob
 from pathlib import Path
 from dotenv import load_dotenv, set_key
@@ -101,6 +103,33 @@ def main(config: CommandLineArgs):
     log_file = sandbox_dir / "run.log"
     root_logger = utils.get_class_logger("Main", log_file=log_file)
 
+    agents = {}  
+    status = "error in agentic run"
+    start = time.perf_counter()
+    try:
+        status = _run_pipeline(config, sandbox_dir, root_logger, agents)
+    finally:
+        _log_run_summary(root_logger, status, time.perf_counter() - start, agents)
+
+
+def _log_run_summary(root_logger, status: str, wall_time_s: float, agents: dict) -> None:
+    """Writes one RUN_SUMMARY line (JSON) at the end of run.log: wall time, tokens and cost, in total and per agent."""
+    per_agent = {name: agent.usage_summary() for name, agent in agents.items()}
+    summary = {
+        "status": status,
+        "wall_time_s": round(wall_time_s, 1),
+        "prompt_tokens": sum(a["prompt_tokens"] for a in per_agent.values()),
+        "completion_tokens": sum(a["completion_tokens"] for a in per_agent.values()),
+        "total_tokens": sum(a["total_tokens"] for a in per_agent.values()),
+        "n_llm_calls": sum(a["n_llm_calls"] for a in per_agent.values()),
+        "cost_usd": round(sum(a["cost_usd"] for a in per_agent.values()), 6),
+        "per_agent": per_agent,
+    }
+    root_logger.info("RUN_SUMMARY " + json.dumps(summary))
+
+
+def _run_pipeline(config: CommandLineArgs, sandbox_dir: Path, root_logger, agents: dict) -> str:
+    """Runs the PrepAgent, MDAgent and AnalysisAgent; returns the run status. Each agent is added to agents when created."""
     root_logger.info("DynaMate - your assistant for running molecular dynamics")
     if config.no_prompt:
         root_logger.info("--no-prompt: unattended run, every question receives its default answer (logged).")
@@ -109,7 +138,7 @@ def main(config: CommandLineArgs):
         _ensure_api_key("OPENROUTER_API_KEY", "OPENROUTER_API_KEY")
     except ValueError as e:
         root_logger.error(str(e))
-        return
+        return "missing_api_key"
 
     # --mmpbsa: gmx_MMPBSA is never run in test mode, and needs a ligand
     mmpbsa = config.mmpbsa and not config.test
@@ -130,8 +159,9 @@ def main(config: CommandLineArgs):
         ionic_environment=config.ionic_environment,
         mmpbsa=mmpbsa,
     )
+    agents["PrepAgent"] = prep_agent
     prep_agent.setup_tools()
-    pdb_file_path, ligand_name, plan, llm_cost = prep_agent.run()
+    pdb_file_path, ligand_name, plan, _ = prep_agent.run()
     if mmpbsa and not ligand_name:
         root_logger.warning("--mmpbsa is ignored: there is no ligand, so no binding free energy to compute.")
         mmpbsa = False
@@ -167,6 +197,7 @@ def main(config: CommandLineArgs):
         # with the AnalysisAgent, the MDAgent stops after the pipeline and the AnalysisAgent talks to the user
         post_pipeline_chat=config.no_analysis_agent,
     )
+    agents["MDAgent"] = md_agent
     md_agent.setup_tools()
 
     # Run the MD pipeline (handles user input and retries internally)
@@ -174,11 +205,11 @@ def main(config: CommandLineArgs):
 
     if not result:
         root_logger.error("=== MD Pipeline failed or incomplete ===")
-        return
+        return "md_failed"
     root_logger.info("=== MD Pipeline completed successfully ===")
 
     if config.no_analysis_agent:
-        return
+        return "success"
 
     root_logger.info("\n=== Starting AnalysisAgent (Interpretation of the results) ===")
     analysis_agent = AnalysisAgent(
@@ -198,9 +229,11 @@ def main(config: CommandLineArgs):
         ionic_conc=ionic_conc,
         mmpbsa=mmpbsa,
     )
+    agents["AnalysisAgent"] = analysis_agent
     analysis_agent.setup_tools()
     analysis_agent.run()
-    root_logger.info(f"=== Analysis finished (LLM cost: MDAgent {md_agent.llm_cost:.4f}, AnalysisAgent {analysis_agent.llm_cost:.4f}) ===")
+    root_logger.info("=== Analysis finished ===")
+    return "success"
 
 
 if __name__ == "__main__":
