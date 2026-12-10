@@ -8,7 +8,7 @@ from openai import OpenAI
 from src.tools import tool_schema
 from src import constants, utils
 from src.agents.agent import BaseAgent
-from src.prompts import PREP_SYSTEM_PROMPT
+from src.prompts import PREP_SYSTEM_PROMPT, PREP_UNATTENDED_NOTE
 
 litellm.drop_params = True
 
@@ -69,6 +69,8 @@ class PrepAgent(BaseAgent):
         system_prompt_text = PREP_SYSTEM_PROMPT.format(
             sandbox_dir=self.sandbox_dir,
         )
+        if utils.is_non_interactive():
+            system_prompt_text += PREP_UNATTENDED_NOTE
 
         system_prompt = {
             "role": "system",

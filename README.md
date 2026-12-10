@@ -37,11 +37,11 @@ OPENAI_API_KEY=your_key_here       # Optional: used by PaperQA for literature se
 
 3. Run the agent in interactive mode:
 ```bash
-docker run -it --rm --env-file .env -v $(pwd)/sandbox:/app/sandbox -v $(pwd)/agent_logs:/app/agent_logs -v $(pwd)/my_papers:/app/my_papers dynamate --model <model_name> --pdb-id <pdb-id> --ligand <ligand-name (optional)> --temp <simulation temperature (K), default: chosen by the agent> --duration <simulation duration (ns), default: chosen by the agent>
+docker run -it --rm --gpus all  --env-file .env -v $(pwd)/sandbox:/app/sandbox -v $(pwd)/agent_logs:/app/agent_logs -v $(pwd)/my_papers:/app/my_papers dynamate --model <model_name> --pdb-id <pdb-id> --ligand <ligand-name (optional)> --temp <simulation temperature (K), default: chosen by the agent> --duration <simulation duration (ns), default: chosen by the agent>
 ```
 For example:
 ```bash
-docker run -it --rm --env-file .env -v $(pwd)/sandbox:/app/sandbox -v $(pwd)/agent_logs:/app/agent_logs -v $(pwd)/my_papers:/app/my_papers dynamate --model openrouter/openai/gpt-5.4-mini --pdb-id 3HTB --ligand JZ4 --duration 0.01
+docker run -it --rm --gpus all  --env-file .env -v $(pwd)/sandbox:/app/sandbox -v $(pwd)/agent_logs:/app/agent_logs -v $(pwd)/my_papers:/app/my_papers dynamate --model openrouter/openai/gpt-5.4-mini --pdb-id 3HTB --ligand JZ4 --duration 0.01
 ```
 The expected files created by this run including binding free energy calculations can be found in `/assets/3HTB_JZ4`. The entire pipeline takes around 2 minutes on an NVIDIA RTX A6000 (48GB VRAM).
 
@@ -191,7 +191,7 @@ python main.py --model openrouter/openai/gpt-5.4-mini
 ```
 or using docker
 ```bash
-docker run -it --rm --env-file .env -v $(pwd)/sandbox:/app/sandbox -v $(pwd)/agent_logs:/app/agent_logs -v $(pwd)/my_papers:/app/my_papers dynamate --model openrouter/openai/gpt-5.4-mini
+docker run -it --rm --gpus all --env-file .env -v $(pwd)/sandbox:/app/sandbox -v $(pwd)/agent_logs:/app/agent_logs -v $(pwd)/my_papers:/app/my_papers dynamate --model openrouter/openai/gpt-5.4-mini
 ```
 You can optionally specify:
 ```
@@ -203,6 +203,8 @@ You can optionally specify:
 --test <test run: 10 ps NVT/NPT without extension, no gmx_MMPBSA, no production extension>
 --mutation <revert engineered mutations of the crystal structure: you choose which ones (default: kept)>
 --mmpbsa <compute MM/PBSA and MM/GBSA binding free energies after the analysis, even if some convergence criteria are not met>
+--assembly <simulate the biological assembly (REMARK 350) instead of the deposited asymmetric unit; only the first copy keeps the ligand (default: deposited file)>
+--no-metals <remove every metal ion of the crystal structure (default: ions in well-described sites are kept)>
 --no-analysis-agent <the MDAgent interprets the results itself instead of the AnalysisAgent>
 --no-prompt <unattended run (batch or cluster jobs): no question is asked; needs --pdb-id and the API key in .env; extensions are declined, gmx_MMPBSA only runs with --mmpbsa, with --mutation the mutations are reverted except those clashing with the ligand>
 ```

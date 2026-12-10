@@ -8,5 +8,7 @@
   "n_per_arm": 100,
   "diversity_ligand_cluster": "tanimoto_similarity_ecfp4_1024__50__ligand__set_cover",
   "diversity_pli_cluster": "pli_qcov__50__ligand__directed_set_cover",
-  "shared_entries_between_arms": "allowed"
+  "shared_entries_between_arms": "allowed",
+  "max_seqres_residues": 2000,
+  "seqres_residues_counted_on": "deposited file"
 }
