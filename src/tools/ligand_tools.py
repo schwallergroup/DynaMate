@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess, shlex
 import re
 from src.utils import get_class_logger
+from src import constants
 from src.tools.ligand_protonation import check_ligand_consistency, load_record, pending_decision_message
 
 logger = get_class_logger(__name__, log_to_file=False)
@@ -66,7 +67,9 @@ def fix_charges(input_file, output_file=None):
             logger.info(f"Atom line {last_atom_idx + 1}: {old_charge:.6f} → {new_charge:.6f}")
             logger.info(f"Saved to: {output_file}")
 
-def param_ligand(sandbox_dir: str, ligand_files: str | list[str], ligand_name: str) -> str:
+def param_ligand(sandbox_dir: str, ligand_files: str | list[str], ligand_name: str, ligand_ff: str = constants.DEFAULT_LIGAND_FF) -> str:
+    """AM1-BCC charges and atom types of ligand_ff (--ligand-ff: gaff2 or gaff, see constants.LIGAND_FORCE_FIELDS)."""
+    atom_types = constants.LIGAND_FORCE_FIELDS[ligand_ff]["atom_types"]
     if isinstance(ligand_files, str):
         ligand_files = [ligand_files]
     else:
@@ -95,7 +98,7 @@ def param_ligand(sandbox_dir: str, ligand_files: str | list[str], ligand_name: s
 
     # Create mol2 file using antechamber, from the .sdf so that bond orders and formal charges are not re-perceived
     cmd = shlex.split(
-        f"antechamber -i {sandbox_dir}/{ligand_stem}.sdf -fi mdl -o {sandbox_dir}/{ligand_stem}.mol2 -fo mol2 -c bcc -nc {charge_ligand} -at gaff2 -rn {ligand_name} -s 2"
+        f"antechamber -i {sandbox_dir}/{ligand_stem}.sdf -fi mdl -o {sandbox_dir}/{ligand_stem}.mol2 -fo mol2 -c bcc -nc {charge_ligand} -at {atom_types} -rn {ligand_name} -s 2"
     )
     run_2 = subprocess.run(cmd, cwd=sandbox_dir, capture_output=True, text=True)
     if run_2.returncode != 0 or not Path(f"{sandbox_dir}/{ligand_stem}.mol2").exists():

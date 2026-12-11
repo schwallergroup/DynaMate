@@ -33,6 +33,8 @@ class PrepAgent(BaseAgent):
         model_supports_system_messages=True,
         ionic_environment=None,
         mmpbsa: bool = False,
+        protein_ff: str = constants.DEFAULT_PROTEIN_FF,
+        ligand_ff: str = constants.DEFAULT_LIGAND_FF,
     ):
         super().__init__(
             model_name,
@@ -49,6 +51,10 @@ class PrepAgent(BaseAgent):
         self.ionic_environment = ionic_environment
         # --mmpbsa: run_gmxMMPBSA is added as a plan step after gromacs_analysis (protein-ligand systems only)
         self.mmpbsa = mmpbsa
+        # --protein-ff: Amber protein force field written in the plan (run_tleap_protein step and parameters)
+        self.protein_ff = protein_ff
+        # --ligand-ff: GAFF2 (default) or GAFF, written in the plan (param_ligand / run_tleap_ligand steps and parameters)
+        self.ligand_ff = ligand_ff
         self.pdb_file_path = None
         self.user_temp = None
         self.agent_plan = ""
@@ -293,6 +299,8 @@ class PrepAgent(BaseAgent):
         return ionic_environment
 
     def _generate_plan(self, temperature, duration):
+        ff_name = constants.PROTEIN_FORCE_FIELDS[self.protein_ff]["name"]
+        lig_ff_name = constants.LIGAND_FORCE_FIELDS[self.ligand_ff]["name"]
         if self.ligand_name:
             steps = [
                 {"step": "prepare_pdb_file_ligand", "description": "Clean and preprocess PDB file for protein-ligand system"},
@@ -300,9 +308,9 @@ class PrepAgent(BaseAgent):
                  "estimate the pKa of each site where the candidate states differ and confirm or change the state (required before param_ligand)."},
                 {"step": "add_caps", "description": "Cap truncated chain ends with ACE/NME, leave real termini uncapped."},
                 {"step": "protonate_protein", "description": "Protonate the protein at the simulation pH with PDB2PQR (PROPKA)."},
-                {"step": "param_ligand", "description": "Assign ligand partial charges with antechamber and write the ligand mol2 file."},
-                {"step": "run_tleap_ligand", "description": "Parameterize the ligand with GAFF2 using parmchk2 and tleap, and convert it to GROMACS format (.itp, .prm, .gro)."},
-                {"step": "run_tleap_protein", "description": "Parameterize the protein with ff14SB using tleap, build topol.top including the ligand and create complex.gro."},
+                {"step": "param_ligand", "description": f"Assign ligand partial charges (AM1-BCC) and {lig_ff_name} atom types with antechamber and write the ligand mol2 file."},
+                {"step": "run_tleap_ligand", "description": f"Parameterize the ligand with {lig_ff_name} using parmchk2 and tleap, and convert it to GROMACS format (.itp, .prm, .gro)."},
+                {"step": "run_tleap_protein", "description": f"Parameterize the protein with {ff_name} using tleap, build topol.top including the ligand and create complex.gro."},
                 {"step": "gromacs_equil", "description": "Perform energy minimization and equilibration."},
                 {"step": "gromacs_production", "description": "Run production MD simulation."},
                 {"step": "gromacs_analysis", "description": "Analyse production MD simulation (stability indicators) and run the convergence checks."},
@@ -315,7 +323,7 @@ class PrepAgent(BaseAgent):
                 {"step": "prepare_pdb_file_ligand","description": "Clean and preprocess PDB file for protein-only system."},
                 {"step": "add_caps", "description": "Cap truncated chain ends with ACE/NME, leave real termini uncapped."},
                 {"step": "protonate_protein", "description": "Protonate the protein at the simulation pH with PDB2PQR (PROPKA)."},
-                {"step": "run_tleap_protein", "description": "Parameterize the protein with ff14SB using tleap and build topol.top."},
+                {"step": "run_tleap_protein", "description": f"Parameterize the protein with {ff_name} using tleap and build topol.top."},
                 {"step": "gromacs_equil", "description": "Perform energy minimization and equilibration."},
                 {"step": "gromacs_production", "description": "Run production MD simulation."},
                 {"step": "gromacs_analysis", "description": "Analyse production MD simulation (stability indicators) and run the convergence checks."},
@@ -330,6 +338,9 @@ class PrepAgent(BaseAgent):
                 "temperature_k": float(temperature), "duration_ns": float(duration), "ph": float(self.ph),
                 "ionic_environment": self.ionic_environment,
                 "ionic_conc_m": constants.IONIC_ENVIRONMENTS[self.ionic_environment],
+                "protein_force_field": ff_name,
+                "water_model": "TIP3P",
+                "ligand_force_field": lig_ff_name if self.ligand_name else None,
             },
         }
 
@@ -353,7 +364,13 @@ class PrepAgent(BaseAgent):
             prompt = f"Fetch and prepare the PDB file for {self.pdb_id}."
 
         self.logger.info(f"Starting prep for PDB: {self.pdb_id}, Ligand: {self.ligand_name or 'none'}")
-        self.pdb_file_path = self._get_pdb_file_path(prompt)
+        # --pdb-file: main.py has already copied the local structure into the run directory, nothing to download
+        local_pdb = self.sandbox_dir / f"{self.pdb_id}.pdb" if self.pdb_id else None
+        if local_pdb is not None and local_pdb.is_file():
+            self.logger.info(f"Using the local structure {local_pdb} (--pdb-file), not downloaded from the RCSB")
+            self.pdb_file_path = str(local_pdb)
+        else:
+            self.pdb_file_path = self._get_pdb_file_path(prompt)
         self.logger.info(f"Structure ready: {self.pdb_file_path}")
 
         self._find_ligand()

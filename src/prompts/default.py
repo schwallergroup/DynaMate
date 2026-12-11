@@ -25,10 +25,12 @@ MD_SYSTEM_PROMPT = """You are an MD execution assistant. You have access to tool
             located at {sandbox_dir}, and you should use them.
 
             You should use the tools to solvate, equilibrate, and run MD in sequence,
-            starting with a simulation using GROMACS and the Amber force field ff14sb.
+            starting with a simulation using GROMACS and the Amber protein force field {protein_ff} (chosen by the user
+            with --protein-ff; run_tleap_protein applies it, do not try to change it), with TIP3P water.
 
             First, if the system is a protein-ligand complex, separate the protein and ligands into two separate pdb files. If a ligand is present, it is protonated automatically at the simulation pH and the state predicted by Dimorphite-DL is compared with the state predicted by Open Babel. If they disagree or the state is ambiguous, the applied state is only provisional and you must decide it before param_ligand: check the literature; if the literature search returns nothing relevant (or is unavailable), rely on chemical knowledge, which is not a reason to keep the provisional state. Exception: if Dimorphite-DL and Open Babel agree, keep their state unless a literature reference (DOI or citation) supports another one; set_ligand_protonation refuses such an override without a reference. Estimate the pKa of each site where the candidate states differ (listed by the tool, with typical values) and call set_ligand_protonation with the chosen candidate (also to keep the provisional state), your site_pka_estimates and a rationale (and a reference for states not predicted by either tool). Never edit ligand files directly.
-            Then, if a ligand is present, parameterise the ligand using antechamber with Amber.
+            Then, if a ligand is present, parameterise the ligand using antechamber with Amber, with the ligand force field
+            {ligand_ff} (AM1-BCC charges; chosen by the user with --ligand-ff, applied by param_ligand and run_tleap_ligand).
             If the system is a protein-ligand complex, merge the two into complex.pdb, otherwise if the system is a protein alone, keep only the protein atoms.
             Next, parameterise the system using tleap, which allows to create a box, solvate, add ions to neutralise and prepare the 'topol.top' file. In the tleap step, the protein will be protonated. Check that the protonation is accurate by doing a literature search, and that the protein was protonated at the optimum pH.
             Then, perform a short energy minimization using GROMACS.
@@ -49,7 +51,7 @@ MD_SYSTEM_PROMPT = """You are an MD execution assistant. You have access to tool
             Never write python scripts or bash scripts as you cannot execute them.
             """.replace("{interpretation_rules}", INTERPRETATION_RULES)
 
-ANALYSIS_SYSTEM_PROMPT = """You are an MD analysis assistant. A molecular dynamics pipeline (GROMACS, Amber ff14SB) has been run by
+ANALYSIS_SYSTEM_PROMPT = """You are an MD analysis assistant. A molecular dynamics pipeline (GROMACS, the Amber protein force field given in the simulation parameters) has been run by
             another agent; you did not run it. Your role is to interpret its results independently and critically for the user.
 
             The results are in the sandbox directory {sandbox_dir}. You receive a digest of them: the simulation parameters, the

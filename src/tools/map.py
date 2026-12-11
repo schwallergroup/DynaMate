@@ -42,10 +42,17 @@ TOOL_MAP = {
         s.sandbox_dir, i["ligand_file"], i["rationale"], candidate_id=i.get("candidate_id"), smiles=i.get("smiles"), reference=i.get("reference"),
         site_pka_estimates=i.get("site_pka_estimates"),
     ),
-    "param_ligand": lambda s, i: param_ligand(s.sandbox_dir, i["ligand_files"] if isinstance(i["ligand_files"], list) else [i["ligand_files"]], i["ligand_name"]),
+    # --ligand-ff: set by the user, never by the LLM (it is not a tool argument); the same for both steps
+    "param_ligand": lambda s, i: param_ligand(s.sandbox_dir, i["ligand_files"] if isinstance(i["ligand_files"], list) else [i["ligand_files"]], i["ligand_name"],
+                                              ligand_ff=getattr(s, "ligand_ff", constants.DEFAULT_LIGAND_FF)),
     # AMBER-related
-    "run_tleap_ligand": lambda s, i: run_tleap_ligand(s.sandbox_dir, i["ligand_mol2_file"], i["ligand_name"]),
-    "run_tleap_protein": lambda s, i: run_tleap_protein(s.sandbox_dir, i["pdb_id"], ligand_name=i.get("ligand_name")),
+    "run_tleap_ligand": lambda s, i: run_tleap_ligand(s.sandbox_dir, i["ligand_mol2_file"], i["ligand_name"],
+                                                      ligand_ff=getattr(s, "ligand_ff", constants.DEFAULT_LIGAND_FF)),
+    "run_tleap_protein": lambda s, i: run_tleap_protein(
+        s.sandbox_dir, i["pdb_id"], ligand_name=i.get("ligand_name"),
+        # --protein-ff: set by the user, never by the LLM (it is not a tool argument)
+        protein_ff=getattr(s, "protein_ff", constants.DEFAULT_PROTEIN_FF),
+    ),
     # GROMACS-related
     "gromacs_equil": lambda s, i: gromacs_equil(
         s.sandbox_dir, i["input_gro"], i["md_temp"], ligand_name=i.get("ligand_name"), ligand_files=i.get("ligand_files"),

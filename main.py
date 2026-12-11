@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from src.agents import MDAgent, PrepAgent, AnalysisAgent
+from src.tools.pdb_tools import apply_sequence
 from src import utils
 from src import constants
 
@@ -44,6 +45,12 @@ class CommandLineArgs:
     pdb_id: str | None = None
     "PDB ID (optional; agent will ask interactively if not provided)."
 
+    pdb_file: Path | None = None
+    "Local PDB file simulated instead of downloading --pdb-id from the RCSB, e.g. a prepared or docked protein-ligand complex. It is copied to the run directory as <pdb-id>.pdb; --pdb-id defaults to the file name (upper case). Without SEQRES records every chain end is capped with ACE/NME and missing residues cannot be rebuilt: give --sequence as well."
+
+    sequence: Path | None = None
+    "FASTA file with the full sequence of each protein chain of --pdb-file, one record per chain, named after it (>H, >L, ...) or given in the order of the chains. The residues are renumbered by their position in the sequence and SEQRES records are written, so that missing residues (an unmodelled loop) are rebuilt and the real chain termini are left charged instead of capped. Only needed for a file without SEQRES records."
+
     ligand: str | None = None
     "Ligand ID (optional; defaults to no ligand)."
 
@@ -58,6 +65,12 @@ class CommandLineArgs:
 
     ionic_environment: Literal["physiological", "neutral"] | None = None
     "Ionic environment: physiological (0.15 M NaCl) or neutral (counter-ions only). Chosen by the agent if not given."
+
+    protein_ff: Literal["ff14sb", "ff99sb", "ff03"] = "ff14sb"
+    "Amber protein force field used by tleap: ff14sb (default), ff99sb or ff03 (Amber03, revised ff03.r1). The water model is TIP3P in all cases."
+
+    ligand_ff: Literal["gaff2", "gaff"] = "gaff2"
+    "Ligand force field: gaff2 (default) or gaff. Sets the antechamber atom types, the parmchk2 parameter set and the tleap leaprc. Charges are AM1-BCC in both cases."
 
     test: bool = False
     "Test run: NVT and NPT equilibration kept at 10 ps each, without extension; no gmx_MMPBSA and no production extension."
@@ -89,19 +102,40 @@ class CommandLineArgs:
 def main(config: CommandLineArgs):
     if config.replica < 1:
         raise SystemExit("--replica must be at least 1.")
-    if config.no_prompt and not config.pdb_id:
-        raise SystemExit("--no-prompt requires --pdb-id (the system cannot be asked interactively).")
+    pdb_id = config.pdb_id
+    if config.pdb_file is not None:
+        if not config.pdb_file.is_file():
+            raise SystemExit(f"--pdb-file {config.pdb_file} does not exist.")
+        # the agents name every file after the upper-case PDB ID ({pdb_id}.pdb, {pdb_id}_prepared.pdb, ...)
+        pdb_id = (pdb_id or config.pdb_file.stem).upper()
+    if config.sequence is not None:
+        if config.pdb_file is None:
+            raise SystemExit("--sequence applies to the structure given with --pdb-file; a PDB entry fetched from "
+                             "the RCSB already carries its SEQRES records.")
+        if not config.sequence.is_file():
+            raise SystemExit(f"--sequence {config.sequence} does not exist.")
+    if config.no_prompt and not pdb_id:
+        raise SystemExit("--no-prompt requires --pdb-id or --pdb-file (the system cannot be asked interactively).")
     utils.set_non_interactive(config.no_prompt)
 
     # create a run directory inside of sandbox
     run_name = f"run_{utils.time_now()}"
     sandbox_dir = constants.DATA_DIR / run_name
     sandbox_dir.mkdir(parents=True, exist_ok=True)
+    # --pdb-file: the PrepAgent finds the structure in the run directory and does not download it
+    if config.pdb_file is not None:
+        shutil.copyfile(config.pdb_file, sandbox_dir / f"{pdb_id}.pdb")
 
     log_file = sandbox_dir / "run.log"
     root_logger = utils.get_class_logger("Main", log_file=log_file)
 
     root_logger.info("DynaMate - your assistant for running molecular dynamics")
+    # --sequence: write the SEQRES records and the sequence numbering before any agent reads the structure
+    if config.sequence is not None:
+        try:
+            root_logger.info(apply_sequence(str(sandbox_dir / f"{pdb_id}.pdb"), str(config.sequence)))
+        except ValueError as e:
+            raise SystemExit(f"--sequence could not be applied: {e}")
     if config.no_prompt:
         root_logger.info("--no-prompt: unattended run, every question receives its default answer (logged).")
 
@@ -121,7 +155,7 @@ def main(config: CommandLineArgs):
         model_name=config.model,
         temperature=constants.TEMPERATURE,
         sandbox_dir=sandbox_dir,
-        pdb_id=config.pdb_id,
+        pdb_id=pdb_id,
         ligand_name=config.ligand,
         md_temp=config.temp,
         md_duration=config.duration,
@@ -129,6 +163,8 @@ def main(config: CommandLineArgs):
         model_supports_system_messages=config.model_supports_system_messages,
         ionic_environment=config.ionic_environment,
         mmpbsa=mmpbsa,
+        protein_ff=config.protein_ff,
+        ligand_ff=config.ligand_ff,
     )
     prep_agent.setup_tools()
     pdb_file_path, ligand_name, plan, llm_cost = prep_agent.run()
@@ -141,7 +177,9 @@ def main(config: CommandLineArgs):
 
     ionic_environment, ionic_conc = plan["parameters"]["ionic_environment"], plan["parameters"]["ionic_conc_m"]
 
-    root_logger.info(f"Applying parameters: Temp={md_temp}K, Duration={md_duration}ns, pH={ph}, ions={ionic_environment} ({ionic_conc} M NaCl)")
+    root_logger.info(f"Applying parameters: Temp={md_temp}K, Duration={md_duration}ns, pH={ph}, ions={ionic_environment} ({ionic_conc} M NaCl), "
+                     f"protein force field={constants.PROTEIN_FORCE_FIELDS[config.protein_ff]['name']}, "
+                     f"ligand force field={constants.LIGAND_FORCE_FIELDS[config.ligand_ff]['name']}")
 
     root_logger.info(f"\n=== Starting MDAgent (Execution & Tool Loop, {config.replica} replica(s)) ===")
 
@@ -164,6 +202,8 @@ def main(config: CommandLineArgs):
         mmpbsa=mmpbsa,
         no_metals=config.no_metals,
         assembly=config.assembly,
+        protein_ff=config.protein_ff,
+        ligand_ff=config.ligand_ff,
         # with the AnalysisAgent, the MDAgent stops after the pipeline and the AnalysisAgent talks to the user
         post_pipeline_chat=config.no_analysis_agent,
     )

@@ -15,6 +15,26 @@ IONIC_ENVIRONMENTS = {
 }
 DEFAULT_IONIC_ENVIRONMENT = "physiological"
 
+# Amber protein force field (--protein-ff) -> leaprc sourced by tleap in run_tleap_protein, and the name reported.
+# The water model is TIP3P for all (leaprc.water.tip3p), so the ions and the GROMACS water are unchanged.
+# ff99SB is only in the old force fields (oldff/). ff03 is the revised Amber03 (leaprc.protein.ff03.r1, AmberTools'
+# fixes over the original oldff/leaprc.ff03 = GROMACS amber03.ff). The NME templates of both name the methyl carbon
+# CH3, not C as in ff14SB, so run_tleap_protein renames that atom (match_nme_cap_names) before loading the structure.
+PROTEIN_FORCE_FIELDS = {
+    "ff14sb": {"leaprc": "leaprc.protein.ff14SB", "name": "ff14SB", "nme_methyl": "C"},
+    "ff99sb": {"leaprc": "oldff/leaprc.ff99SB", "name": "ff99SB", "nme_methyl": "CH3"},
+    "ff03": {"leaprc": "leaprc.protein.ff03.r1", "name": "ff03.r1", "nme_methyl": "CH3"},
+}
+DEFAULT_PROTEIN_FF = "ff14sb"
+
+# Ligand force field (--ligand-ff): antechamber atom types (param_ligand), parmchk2 parameter set and leaprc
+# (run_tleap_ligand). They must be the same in both steps: the mol2 atom types are those of the parameter set.
+LIGAND_FORCE_FIELDS = {
+    "gaff2": {"atom_types": "gaff2", "leaprc": "leaprc.gaff2", "name": "GAFF2"},
+    "gaff": {"atom_types": "gaff", "leaprc": "leaprc.gaff", "name": "GAFF"},
+}
+DEFAULT_LIGAND_FF = "gaff2"
+
 # Equilibration (NVT then NPT) and its checks
 EQUIL_TIME_NVT_PS = 100                         # NVT and NPT length
 EQUIL_TIME_NPT_PS = 500                         # NVT and NPT length
@@ -82,6 +102,12 @@ MMPBSA_TARGET_FRAMES = 100                  # gmx_MMPBSA interval chosen so that
 # makes the heterogen part of the molecule - an N-linked glycan, a lipid anchor - and not an additive. Deleting
 # one changes what is being simulated, so it is reported as a warning rather than a note.
 HETEROGEN_COVALENT_MAX_A = 1.9
+# Longest C-N distance (A) between consecutive residues of a chain that is still a peptide bond. A peptide bond is
+# ~1.33 A; anything longer means the residues are not bonded, because residues are missing (a disordered loop that
+# was not rebuilt) or because one chain holds two molecules. tleap bonds consecutive residues of a unit whatever
+# their distance, so an undetected break becomes a stretched bond that minimization closes, dragging the two sides
+# together: add_caps therefore splits the chain at every break it finds and caps both new ends with NME/ACE.
+MAX_PEPTIDE_BOND_A = 2.0
 # Cryoprotectants, buffers, precipitants and their counter-ions. Removing these is correct and expected, so they
 # are summarized as a short note; any other heterogen removed is named individually.
 CRYSTALLISATION_ADDITIVES = {

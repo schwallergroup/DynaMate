@@ -1003,6 +1003,164 @@ def add_crystal_waters(water_source_pdb: str, pdb_file: str) -> int:
 
 UNCAPPED_WARNING_TAG = "WARNING: PROTEIN NOT CAPPED"
 METAL_WARNING_TAG = "WARNING: METAL IONS REMOVED"
+BREAK_WARNING_TAG = "WARNING: CHAIN BREAKS CAPPED"
+
+
+def _seqres_lines(chain_id: str, residues: list[str]) -> list[str]:
+    """SEQRES records of one chain, 13 residue names per line."""
+    return [f"SEQRES {serial:3d} {chain_id} {len(residues):4d} "
+            + "".join(f"{name:>4}" for name in residues[start:start + 13]) + "\n"
+            for serial, start in enumerate(range(0, len(residues), 13), start=1)]
+
+
+def apply_sequence(pdb_file: str, fasta_file: str) -> str:
+    """
+    Writes SEQRES records into a PDB file from the full sequence of its chains (--sequence), and renumbers the
+    residues to their position in that sequence.
+
+    A PDB file that is not a deposited crystal structure (a modelled, docked or externally prepared complex) has no
+    SEQRES records, and without them nothing knows which residues are missing: the chain ends are all treated as
+    truncated and capped, and a disordered loop that was not modelled stays a hole that add_caps can only cap.
+    Given the real sequence, both are solved: PDBFixer rebuilds the missing residues and the real chain termini are
+    recognised and left charged.
+
+    The renumbering is what makes the rebuilding work: PDBFixer looks for missing residues by comparing the SEQRES
+    record with the residue NUMBERING (one slot per number between the first and the last residue of a chain), so
+    the residues must be numbered by their position in the full sequence for the gaps to have the right size.
+    Each chain is aligned to its sequence, so point differences and insertion codes do not matter.
+
+    Args:
+        pdb_file (str): PDB file to rewrite in place.
+        fasta_file (str): FASTA file with one record per protein chain. A record is matched to a chain by its
+            identifier (">H", ">A sequence of chain A", ...) and otherwise to the chains in order.
+    Returns:
+        A summary of what was matched and renumbered, per chain.
+    """
+    from Bio import SeqIO
+    from Bio.Align import PairwiseAligner
+    from Bio.SeqUtils import seq1, seq3
+
+    records = list(SeqIO.parse(fasta_file, "fasta"))
+    if not records:
+        raise ValueError(f"No sequence found in {fasta_file}")
+
+    lines = Path(pdb_file).read_text().splitlines(keepends=True)
+    # observed residues per chain, in order: [(residue key, residue name)]
+    chains: dict[str, list[tuple[str, str]]] = {}
+    for line in lines:
+        if line.startswith(("ATOM", "HETATM")):
+            chain, key, name = line[21], line[22:27], line[17:20].strip()
+            residues = chains.setdefault(chain, [])
+            if not residues or residues[-1][0] != key:
+                residues.append((key, name))
+    protein_chains = [c for c, residues in chains.items()
+                      if any(name in proteinResidues for _, name in residues)]
+    if not protein_chains:
+        raise ValueError(f"No protein chain found in {pdb_file}")
+
+    # match each record to a chain by identifier, the rest to the remaining chains in order
+    by_chain, unmatched_records = {}, []
+    for record in records:
+        if record.id in protein_chains and record.id not in by_chain:
+            by_chain[record.id] = record
+        else:
+            unmatched_records.append(record)
+    for chain in protein_chains:
+        if chain not in by_chain and unmatched_records:
+            by_chain[chain] = unmatched_records.pop(0)
+    if unmatched_records:
+        raise ValueError(f"{fasta_file} has {len(records)} sequences but {pdb_file} has {len(protein_chains)} "
+                         f"protein chain(s) ({', '.join(protein_chains)}): name each record after its chain.")
+
+    aligner = PairwiseAligner(mode="global", match_score=2, mismatch_score=-1,
+                              open_gap_score=-10, extend_gap_score=-0.5)
+    # The structure may start and end inside the sequence, without penalty: a crystal structure rarely resolves the
+    # whole construct. Biopython 1.86 renamed the attribute, so whichever name the installed version has is used.
+    # (reading one of these raises when the gap scores differ, so the new name is simply set and the old one tried
+    # only if this Biopython does not know it yet)
+    for attribute in ("end_insertion_score", "target_end_gap_score"):
+        try:
+            setattr(aligner, attribute, 0.0)
+            break
+        except AttributeError:
+            continue
+
+    new_number: dict[tuple[str, str], int] = {}
+    seqres, report = [], []
+    for chain, record in by_chain.items():
+        full = str(record.seq).upper()
+        residues = chains[chain]
+        protein = [(key, name) for key, name in residues if name in proteinResidues]
+        observed = "".join(seq1(name, custom_map={"UNK": "X"}) for _, name in protein)
+        alignment = aligner.align(full, observed)[0]
+
+        placed = 0
+        for (target_start, target_end), (query_start, query_end) in zip(*alignment.aligned):
+            for offset in range(target_end - target_start):
+                new_number[(chain, protein[query_start + offset][0])] = target_start + offset + 1
+                placed += 1
+        if placed < len(protein):
+            raise ValueError(f"Chain {chain} of {pdb_file}: only {placed} of its {len(protein)} residues could be "
+                             f"placed in the sequence of record '{record.id}'. Check that they correspond.")
+
+        # residues of the chain that are not part of the protein (crystal waters, ions) are numbered after it
+        extra = len(full)
+        for key, name in residues:
+            if name not in proteinResidues:
+                extra += 1
+                new_number[(chain, key)] = extra
+
+        seqres.extend(_seqres_lines(chain, [seq3(letter).upper() for letter in full]))
+        missing = len(full) - len(protein)
+        report.append(f"chain {chain}: {len(protein)} residues of the structure placed in the {len(full)}-residue "
+                      f"sequence of '{record.id}'" + (f", {missing} missing residue(s) to rebuild" if missing else ""))
+
+    body = []
+    for line in lines:
+        if line.startswith(("ATOM", "HETATM")):
+            number = new_number.get((line[21], line[22:27]))
+            body.append(line if number is None else f"{line[:22]}{number:4d} {line[27:]}")
+        elif not line.startswith(("SEQRES", "END")):
+            body.append(line)
+    Path(pdb_file).write_text("".join(seqres + body + ["END\n"]))
+
+    message = f"Sequence of {fasta_file} applied to {pdb_file} ({'; '.join(report)})."
+    without_sequence = [c for c in protein_chains if c not in by_chain]
+    if without_sequence:
+        # no SEQRES record for these: they keep the behaviour of a file without a sequence
+        message += (f" No sequence was given for chain(s) {', '.join(without_sequence)}: their ends are all capped "
+                    f"with ACE/NME and residues missing from them are not rebuilt.")
+    logger.info(message)
+    return message
+
+
+def split_residues_at_breaks(residues, max_bond: float = constants.MAX_PEPTIDE_BOND_A) -> list[list]:
+    """
+    Splits the residues of one chain into the fragments that are actually bonded to each other, by measuring the
+    C-N distance between consecutive residues. Residues missing from the structure (a disordered loop PDBFixer could
+    not rebuild, because the file has no SEQRES records) leave a gap that nothing else detects: tleap would bond the
+    two sides into one stretched peptide bond.
+
+    Args:
+        residues: MDAnalysis ResidueGroup of a single chain, in sequence order.
+        max_bond (float): Longest C-N distance (A) still treated as a peptide bond.
+    Returns:
+        List of fragments, each a list of consecutive bonded residues (one fragment if the chain is continuous).
+    """
+    fragments = [[residues[0]]]
+    for previous, residue in zip(residues[:-1], residues[1:]):
+        try:
+            carbon = previous.atoms.select_atoms("name C").positions[0]
+            nitrogen = residue.atoms.select_atoms("name N").positions[0]
+            bonded = float(np.linalg.norm(nitrogen - carbon)) <= max_bond
+        except IndexError:
+            # a residue without a backbone C or N (a lone ion or water left in the chain) ends the fragment
+            bonded = False
+        if bonded:
+            fragments[-1].append(residue)
+        else:
+            fragments.append([residue])
+    return fragments
 METAL_KEPT_TAG = "NOTE: METAL IONS KEPT"
 NONSTANDARD_TAG = "NOTE: NONSTANDARD RESIDUES SUBSTITUTED"
 ASSEMBLY_TAG = "NOTE: BIOLOGICAL ASSEMBLY REBUILT"
@@ -1161,16 +1319,40 @@ def _add_caps(sandbox_dir: str, input_pdb: str, pdb_id: str) -> str:
         chain_resnames[chain_id] = list(chain.residues.resnames)
     truncated = find_truncated_termini(f"{sandbox_dir}/{pdb_id}.pdb", chain_resnames)
 
+    # Split each chain into the fragments that are really bonded: a chain break (missing residues that were not
+    # rebuilt) is an end like any other and is capped, instead of being bonded by tleap across the gap. The ends
+    # of the chain itself keep the decision taken from the SEQRES records; every end created by a break is capped.
+    fragments = []
+    breaks = []
+    for seg in u.segments:
+        chain = u.select_atoms(f"segid {seg.segid}")
+        chain_id = chain.chainIDs[0] if hasattr(chain, "chainIDs") else seg.segid
+        truncated_n, truncated_c = truncated[chain_id]
+        pieces = split_residues_at_breaks(chain.residues)
+        for index, residues in enumerate(pieces):
+            atoms = u.atoms[np.concatenate([r.atoms.indices for r in residues])]
+            first, last = residues[0], residues[-1]
+            if index > 0:
+                breaks.append(f"chain {chain_id} between {pieces[index - 1][-1].resname}{pieces[index - 1][-1].resid} "
+                              f"and {first.resname}{first.resid}")
+            fragments.append({
+                "chain_id": chain_id,
+                "atoms": atoms,
+                "cap_n": truncated_n if index == 0 else True,
+                "cap_c": truncated_c if index == len(pieces) - 1 else True,
+                "label": f"chain {chain_id}" if len(pieces) == 1 else
+                         f"chain {chain_id} fragment {index + 1}/{len(pieces)} ({first.resname}{first.resid}-{last.resname}{last.resid})",
+            })
+
     # Access each fragment separately
     res_start = 0
     segment_universes = []
     report = []
 
-    for seg in u.segments:
-        chain = u.select_atoms(f"segid {seg.segid}")
-        chain_id = chain.chainIDs[0] if hasattr(chain, "chainIDs") else seg.segid
-        cap_n, cap_c = truncated[chain_id]
-        report.append(f"chain {chain_id}: N-terminus {'capped with ACE' if cap_n else 'left uncapped'}, C-terminus {'capped with NME' if cap_c else 'left uncapped'}")
+    for fragment in fragments:
+        chain = fragment["atoms"]
+        cap_n, cap_c = fragment["cap_n"], fragment["cap_c"]
+        report.append(f"{fragment['label']}: N-terminus {'capped with ACE' if cap_n else 'left uncapped'}, C-terminus {'capped with NME' if cap_c else 'left uncapped'}")
 
         # Terminal residues are taken by position in the chain, not selected by "resid N": with insertion codes
         # (e.g. chymotrypsin numbering 1C, 1B, 1A, 1, ...) "resid N" may match no residue or several residues.
@@ -1218,10 +1400,10 @@ def _add_caps(sandbox_dir: str, input_pdb: str, pdb_id: str) -> str:
             index = np.where(end_residue.names == "OXT")[0][0]
             OXT = end_residue[index]
 
-            Chain = u.select_atoms(f"segid {seg.segid} and not index {OXT.index}")
+            Chain = chain.select_atoms(f"not index {OXT.index}")
 
         else:
-            Chain = u.select_atoms(f"segid {seg.segid}")
+            Chain = chain
 
         ### Merge ACE, Protein and NME
         parts = ([ace_universe.atoms] if cap_n else []) + [Chain] + ([nme_universe.atoms] if cap_c else [])
@@ -1250,7 +1432,19 @@ def _add_caps(sandbox_dir: str, input_pdb: str, pdb_id: str) -> str:
     insert_ter_after_chain_ends(f"{sandbox_dir}/{pdb_id}_prepared_capped.pdb")
 
     logger.info("Capping: " + "; ".join(report))
-    return f"Capping done ({'; '.join(report)}). Only truncated chain ends (or chains without SEQRES records) were capped with ACE/NME, real chain ends were left uncapped so that they are charged by tleap. Saved to {sandbox_dir}/{pdb_id}_prepared_capped.pdb"
+    message = (f"Capping done ({'; '.join(report)}). Only truncated chain ends (or chains without SEQRES records) were "
+               f"capped with ACE/NME, real chain ends were left uncapped so that they are charged by tleap. "
+               f"Saved to {sandbox_dir}/{pdb_id}_prepared_capped.pdb")
+    if breaks:
+        logger.warning(f"{BREAK_WARNING_TAG}: {len(breaks)} chain break(s): {'; '.join(breaks)}")
+        message += (f"\n{BREAK_WARNING_TAG}: the structure has {len(breaks)} backbone break(s) ({'; '.join(breaks)}), "
+                    f"where consecutive residues of a chain are too far apart to be bonded. Residues are missing "
+                    f"there and were not rebuilt, because the file has no SEQRES records listing them. Each break was "
+                    f"capped with NME/ACE and the chain is simulated in separate fragments, so that tleap does not "
+                    f"bond the two sides across the gap. Tell the user where the breaks are and that the missing "
+                    f"residues are absent from the simulation; if the full sequence is available, rerunning with "
+                    f"--sequence lets the missing residues be rebuilt instead of capped.")
+    return message
 
 
 def protonate_protein(sandbox_dir: str, input_pdb: str, pdb_id: str, ph: float) -> str:

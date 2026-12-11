@@ -1,6 +1,8 @@
 from pydantic import BaseModel
 from typing import Any, Dict
 
+from src import constants
+
 
 class Tool(BaseModel):
     name: str
@@ -108,7 +110,10 @@ def create_tool_schema_prep(sandbox_dir):
     ]
 
 
-def create_tool_schema_md(sandbox_dir, ligand_name, pdb_id, ph):
+def create_tool_schema_md(sandbox_dir, ligand_name, pdb_id, ph, protein_ff=constants.DEFAULT_PROTEIN_FF,
+                          ligand_ff=constants.DEFAULT_LIGAND_FF):
+    ff_name = constants.PROTEIN_FORCE_FIELDS[protein_ff]["name"]
+    lig_ff_name = constants.LIGAND_FORCE_FIELDS[ligand_ff]["name"]
     tools = [
         Tool(
             name="prepare_pdb_file_ligand",
@@ -367,7 +372,8 @@ def create_tool_schema_md(sandbox_dir, ligand_name, pdb_id, ph):
             name="param_ligand",
             description=(
                 "If the protein-ligand system contains more than one ligand, only the first one will be kept and parameterized. Nevertheless, the full list of ligands should be parsed as ligand_files."
-                "Assign partial charges to a small molecule ligand using Amber's antechamber utility (AM1-BCC charges, GAFF2 atom types). "
+                f"Assign partial charges to a small molecule ligand using Amber's antechamber utility (AM1-BCC charges, {lig_ff_name} atom types, "
+                "set by the user with --ligand-ff, default GAFF2). "
                 "This tool must be run before run_tleap_ligand. "
                 f"The input ligand file is the protonated ligand ({ligand_name}_h.pdb) located in the specified sandbox_dir ({sandbox_dir}); antechamber reads the matching {ligand_name}_h.sdf "
                 "so that bond orders and formal charges are kept. The net charge is the one of the selected protonation state. "
@@ -409,7 +415,7 @@ def create_tool_schema_md(sandbox_dir, ligand_name, pdb_id, ph):
         Tool(
             name="run_tleap_ligand",
             description=(
-                "Parameterize the ligand with the GAFF2 force field using Amber's parmchk2 and tleap utilities. "
+                f"Parameterize the ligand with the {lig_ff_name} force field (--ligand-ff) using Amber's parmchk2 and tleap utilities. "
                 "This tool should ONLY be used for a protein-ligand complex, so if the user specifies that a ligand should be included in the simulation. "
                 "It must be run AFTER param_ligand (which creates the ligand mol2 file) and BEFORE run_tleap_protein. "
                 f"parmchk2 generates the missing force field parameters ({ligand_name}.frcmod), then tleap generates {ligand_name}.prmtop, {ligand_name}.inpcrd and {ligand_name}.lib. "
@@ -449,7 +455,8 @@ def create_tool_schema_md(sandbox_dir, ligand_name, pdb_id, ph):
         Tool(
             name="run_tleap_protein",
             description=(
-                "Parameterize the protein with the Amber force field ff14SB using Amber's tleap utility. "
+                f"Parameterize the protein with the Amber force field {ff_name} (set by the user with --protein-ff, "
+                "default ff14SB) and TIP3P water using Amber's tleap utility. "
                 "This tool must ALWAYS be run, for both protein-only systems and protein-ligand complexes. "
                 "For a protein-ligand complex, it must be run AFTER run_tleap_ligand, because it uses the ligand files "
                 f"{ligand_name}.itp, {ligand_name}.prm and {ligand_name}.gro created by run_tleap_ligand. "
