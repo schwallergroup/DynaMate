@@ -340,7 +340,12 @@ def fix_pdb_file(input_pdb: str, fixed_pdb: str, mutations: list[dict] | None = 
     fixer.replaceNonstandardResidues()
     if substitutions:
         logger.info(f"Nonstandard residues substituted by PDBFixer: {', '.join(substitutions)}")
-
+    rename = {residue.name: new_name for residue, new_name in fixer.nonstandardResidues}
+    # Keep SEQRES consistent with the substituted names, otherwise findMissingResidues
+    # cannot match the chain to its sequence and silently adds nothing to it
+    for seq in fixer.sequences:
+        seq.residues = [rename.get(name, name) for name in seq.residues]
+    
     # Remove heterogens (ligands, ions) but keep water molecules. The deleted residues are classified against the
     # positions as they are now, BEFORE the deletion: removeHeterogens returns the Residue objects it dropped, and
     # a covalently attached one (an N-linked glycan, say) silently changes the system that is simulated.
