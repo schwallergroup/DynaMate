@@ -337,10 +337,10 @@ def fix_pdb_file(input_pdb: str, fixed_pdb: str, mutations: list[dict] | None = 
     # substituted there, so reporting it would only add noise.
     substitutions = [f"{residue.name} {residue.chain.id}{residue.id} -> {new_name}"
                      for residue, new_name in fixer.nonstandardResidues if residue.name != new_name]
+    rename = {residue.name: new_name for residue, new_name in fixer.nonstandardResidues}
     fixer.replaceNonstandardResidues()
     if substitutions:
         logger.info(f"Nonstandard residues substituted by PDBFixer: {', '.join(substitutions)}")
-    rename = {residue.name: new_name for residue, new_name in fixer.nonstandardResidues}
     # Keep SEQRES consistent with the substituted names, otherwise findMissingResidues
     # cannot match the chain to its sequence and silently adds nothing to it
     for seq in fixer.sequences:
