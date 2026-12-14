@@ -27,7 +27,7 @@ while IFS=, read -r pdb_id ligand_id model <&3; do
         -v "$(pwd)/sandbox:/app/sandbox" \
         -v "$(pwd)/agent_logs:/app/agent_logs" \
         -v "$(pwd)/my_papers:/app/my_papers" \
-        dynamate --model "$model" --pdb-id "$pdb_id" "${ligand_args[@]}" --duration "$DURATION_NS" --temp "$TEMP_K" --ph "$PH" --no-prompt
+        dynamate --model "$model" --pdb-id "$pdb_id" "${ligand_args[@]}" --duration "$DURATION_NS" --temp "$TEMP_K" --ph "$PH" --no-prompt --test
 done 3< <(tail -n +2 "$CSV" | tr -d '\r')
 
 echo "$(date '+%Y-%m-%d %H:%M:%S') all $N systems done"

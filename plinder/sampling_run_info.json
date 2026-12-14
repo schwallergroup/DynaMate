@@ -10,5 +10,28 @@
   "diversity_pli_cluster": "pli_qcov__50__ligand__directed_set_cover",
   "shared_entries_between_arms": "allowed",
   "max_seqres_residues": 2000,
-  "seqres_residues_counted_on": "deposited file"
+  "seqres_residues_counted_on": "deposited file",
+  "allowed_metal_ions": [
+    "BA",
+    "CA",
+    "K",
+    "LI",
+    "MG",
+    "NA",
+    "SR"
+  ],
+  "excluded_metals": [
+    "AL",
+    "CD",
+    "CO",
+    "CU",
+    "FE",
+    "HG",
+    "MN",
+    "MO",
+    "NI",
+    "V",
+    "W",
+    "ZN"
+  ]
 }
