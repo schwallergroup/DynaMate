@@ -100,10 +100,13 @@ def old_run_tleap_ligand(sandbox_dir: str, input_pdb: str, pdb_id: str, ligand_f
 
         return f"tleap ran successfully with output: {result.stdout}. \n New files added: {sandbox_dir}/topol.top, {sandbox_dir}/complex.gro"
 
-def run_tleap_ligand(sandbox_dir: str, ligand_mol2_file: str, ligand_name: str) -> str:
+def run_tleap_ligand(sandbox_dir: str, ligand_mol2_file: str, ligand_name: str, ligand_ff: str = constants.DEFAULT_LIGAND_FF) -> str:
     """
     Run tleap preparation to generate parameters (.itp and .prm file) for a ligand.
+    ligand_ff (--ligand-ff): gaff2 (default) or gaff, the same as the atom types param_ligand wrote in the mol2.
     """
+    lig_ff = constants.LIGAND_FORCE_FIELDS[ligand_ff]
+    logger.info(f"----- Ligand parameterization ({lig_ff['name']}, {lig_ff['leaprc']}) -----")
     # The mol2 file must describe the selected protonation state of {prefix}_protonation.json
     prefix = Path(ligand_mol2_file).stem
     problems = check_ligand_consistency(sandbox_dir, prefix, mol2_file=ligand_mol2_file)
@@ -111,7 +114,7 @@ def run_tleap_ligand(sandbox_dir: str, ligand_mol2_file: str, ligand_name: str) 
         return "Ligand parameterization failed with error: consistency check failed: " + "; ".join(problems)
     net_charge = load_record(sandbox_dir, prefix)["selected"]["net_charge"]
 
-    cmd = shlex.split(f"parmchk2 -i {ligand_mol2_file} -f mol2 -s gaff2 -o {ligand_name}.frcmod")
+    cmd = shlex.split(f"parmchk2 -i {ligand_mol2_file} -f mol2 -s {lig_ff['atom_types']} -o {ligand_name}.frcmod")
     result = subprocess.run(cmd, cwd=sandbox_dir, capture_output=True, text=True)
     if result.returncode != 0:
         error_text = "\n".join(filter(None, [result.stderr, result.stdout]))
@@ -121,7 +124,7 @@ def run_tleap_ligand(sandbox_dir: str, ligand_mol2_file: str, ligand_name: str) 
         logger.info(f"{ligand_name}.frcmod content:\n{Path(f'{sandbox_dir}/{ligand_name}.frcmod').read_text()}")
 
     with open(f"{sandbox_dir}/tleap_ligand.in", "w") as file:
-        file.write(f"""source leaprc.gaff2
+        file.write(f"""source {lig_ff['leaprc']}
 LIG = loadmol2 {ligand_mol2_file}
 check LIG
 loadamberparams {ligand_name}.frcmod
@@ -487,16 +490,48 @@ def rename_bridged_cys_to_cyx(pdb_file: str, residue_keys: list[tuple[str, str, 
     return renamed
 
 
-def run_tleap_protein(sandbox_dir: str, pdb_id: str, ligand_name=None) -> str:
+def match_nme_cap_names(pdb_file: str, methyl_name: str) -> int:
+    """
+    Gives the methyl carbon of the NME caps the name the protein force field's template uses.
+
+    add_caps writes it as "C" (ff14SB). The ff99SB and ff03 libraries (all_aminoct94.lib, all_aminoct03.lib) name it "CH3": tleap
+    would not recognise "C", rebuild CH3 from the template and stop on the untyped "C" ("does not have a type").
+    A global addPdbAtomMap C -> CH3 is not possible, it would also rename every backbone C. The rename goes both
+    ways, so it is idempotent and a structure prepared for one force field is fixed for another.
+
+    Returns the number of atoms renamed.
+    """
+    other = "CH3" if methyl_name == "C" else "C"
+    out, renamed = [], 0
+    with open(pdb_file) as f:
+        for line in f:
+            if line.startswith(("ATOM", "HETATM")) and line[17:20] == "NME" and line[12:16].strip() == other:
+                line = line[:12] + f" {methyl_name:<3}" + line[16:]
+                renamed += 1
+            out.append(line)
+    if renamed:
+        with open(pdb_file, "w") as f:
+            f.writelines(out)
+    return renamed
+
+
+def run_tleap_protein(sandbox_dir: str, pdb_id: str, ligand_name=None, protein_ff: str = constants.DEFAULT_PROTEIN_FF) -> str:
     """
     Run tleap preparation for the protein file, regardless of whether there is a ligand or not.
+    protein_ff (--protein-ff) is a key of constants.PROTEIN_FORCE_FIELDS: ff14sb (default), ff99sb or ff03.
     """
-    logger.info("----- Protein parameterization (ff14SB) -----")
+    ff = constants.PROTEIN_FORCE_FIELDS[protein_ff]
+    logger.info(f"----- Protein parameterization ({ff['name']}, {ff['leaprc']}) -----")
 
     # "bond PROT.<i>.SG" is resolved by tleap against the residue numbers of the file, so they must be 1..N in
     # file order: otherwise the bonds land on the wrong residues (see renumber_residues_sequentially)
     pdb2pqr_file = f"{sandbox_dir}/{pdb_id}_pdb2pqr.pdb"
     renumber_residues_sequentially(pdb2pqr_file)
+
+    # The NME methyl carbon is "C" in ff14SB and "CH3" in ff99SB and ff03
+    n_nme = match_nme_cap_names(pdb2pqr_file, ff["nme_methyl"])
+    if n_nme:
+        logger.info(f"{n_nme} NME cap methyl carbon(s) renamed to {ff['nme_methyl']} for the {ff['name']} template")
 
     # An interchain bridge merges two chains into one GROMACS molecule: they must be contiguous in the file
     chain_order = group_disulfide_linked_chains(pdb2pqr_file)
@@ -535,7 +570,7 @@ def run_tleap_protein(sandbox_dir: str, pdb_id: str, ligand_name=None) -> str:
         logger.info(f"{len(metal_names)} metal ion(s) in {pdb_id}_pdb2pqr.pdb: {', '.join(metal_names)}")
 
     with open(f"{sandbox_dir}/tleap_protein.in", "w") as file:
-        file.write(f"""source leaprc.protein.ff14SB
+        file.write(f"""source {ff['leaprc']}
 source leaprc.water.tip3p   # for TIP3P
 PROT = loadpdb {pdb_id}_pdb2pqr.pdb
 {bond_commands}saveamberparm PROT {pdb_id}.prmtop {pdb_id}.inpcrd

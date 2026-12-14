@@ -6,6 +6,7 @@ from openai import OpenAI
 
 from src.agents.agent import BaseAgent, ToolOutputError
 from src import utils
+from src import constants
 from src.prompts import MD_SYSTEM_PROMPT
 from src.tools import tool_schema
 from src.constants import MAX_ITERATIONS
@@ -48,6 +49,8 @@ class MDAgent(BaseAgent):
         mmpbsa: bool = False,
         no_metals: bool = False,
         assembly: bool = False,
+        protein_ff: str = constants.DEFAULT_PROTEIN_FF,
+        ligand_ff: str = constants.DEFAULT_LIGAND_FF,
     ):
         super().__init__(
             model_name,
@@ -76,6 +79,10 @@ class MDAgent(BaseAgent):
         self.no_metals = no_metals
         # --assembly: simulate the REMARK 350 biological assembly, not the deposited asymmetric unit
         self.assembly = assembly
+        # --protein-ff: Amber protein force field loaded by tleap in run_tleap_protein (read by src/tools/map.py)
+        self.protein_ff = protein_ff
+        # --ligand-ff: GAFF2 (default) or GAFF, used by param_ligand and run_tleap_ligand (read by src/tools/map.py)
+        self.ligand_ff = ligand_ff
         # --mmpbsa: run_gmxMMPBSA is a required step (protein-ligand systems, not in test mode)
         self.mmpbsa = mmpbsa
 
@@ -251,6 +258,8 @@ class MDAgent(BaseAgent):
         system_prompt_text = MD_SYSTEM_PROMPT.format(
             pdb_path=self.structure_path,
             sandbox_dir=self.sandbox_dir,
+            protein_ff=constants.PROTEIN_FORCE_FIELDS[self.protein_ff]["name"],
+            ligand_ff=constants.LIGAND_FORCE_FIELDS[self.ligand_ff]["name"],
         )
 
         system_context = (
@@ -571,7 +580,8 @@ class MDAgent(BaseAgent):
             raise
 
     def setup_tools(self):
-        self.tool_schemas = tool_schema.create_tool_schema_md(self.sandbox_dir, self.ligand_name, self.pdb_id, self.ph)
+        self.tool_schemas = tool_schema.create_tool_schema_md(self.sandbox_dir, self.ligand_name, self.pdb_id, self.ph,
+                                                             protein_ff=self.protein_ff, ligand_ff=self.ligand_ff)
 
     def run(self):
         self._reset_pipeline()
