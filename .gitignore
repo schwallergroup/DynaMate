@@ -11,13 +11,13 @@ wheels/
 .env
 
 # The sandbox
-sandbox/
+sandbox
 
 # vscode
 .vscode
 
 # agent logs
-agent_logs/
+agent_logs
 
 # literature papers
 my_papers/

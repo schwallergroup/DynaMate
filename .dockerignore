@@ -16,13 +16,16 @@ wheels/
 logs/
 
 # The sandbox
-sandbox/
+sandbox
 
 # vscode
 .vscode
 
 # agent logs
-agent_logs/
+agent_logs
+
+# papers
+my_papers/
 
 # software 
 software/*

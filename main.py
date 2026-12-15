@@ -184,7 +184,7 @@ def _run_pipeline(config: CommandLineArgs, sandbox_dir: Path, root_logger, agent
         model_name=config.model,
         temperature=constants.TEMPERATURE,
         sandbox_dir=sandbox_dir,
-        pdb_id=pdb_id,
+        pdb_id=Path(pdb_file_path).stem,
         ligand_name=config.ligand,
         md_temp=config.temp,
         md_duration=config.duration,
