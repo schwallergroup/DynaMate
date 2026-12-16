@@ -13,6 +13,9 @@ wheels/
 # The sandbox
 sandbox/
 
+# Experiment runs and their results (21 GB of trajectories and run directories)
+Launch/
+
 # vscode
 .vscode
 

@@ -137,6 +137,62 @@ def _chosen_biomolecule(lines: list[str]) -> dict | None:
     return next((b for b in biomolecules if b["author"]), biomolecules[0])
 
 
+def find_biological_assembly(pdb_file: str) -> dict | None:
+    """
+    The biological assembly the depositor declares (REMARK 350), against what the coordinate file contains.
+
+    The asymmetric unit is a crystallographic object, and simulating it as deposited is only right when the
+    two coincide. Both ways of being wrong are silent: in 1STP the asymmetric unit is one chain but
+    streptavidin is a tetramer whose biotin site is completed by Trp120 of the neighbouring subunit, so the
+    deposited file alone has an incomplete pocket; 1BEB deposits two chains and declares two SEPARATE
+    monomers, so simulating the file invents an interface that does not exist in solution.
+
+    This only LOOKS: it runs on every preparation, so that a mismatch is reported even when the user did not
+    ask for --assembly (build_biological_assembly is what rebuilds, and only on request). Reporting without
+    rebuilding is the point - whether the deposited file is the right thing to simulate is the user's call,
+    but it cannot be their call if nothing tells them the question exists.
+
+    Returns None when the file has no REMARK 350, else {in_file, in_assembly, label, author_determined}.
+    """
+    try:
+        with open(pdb_file) as f:
+            lines = f.read().splitlines()
+    except OSError as e:
+        logger.warning(f"Biological assembly could not be read from {pdb_file}: {e}")
+        return None
+    chains_in_file = {line[21] for line in lines if line.startswith("ATOM")}
+    chosen = _chosen_biomolecule(lines)
+    if chosen is None or not chains_in_file:
+        return None
+    return {
+        "in_file": len(chains_in_file),
+        "in_assembly": len(chosen["chains"]) * max(len(chosen["operators"]), 1),
+        "label": chosen["label"] or "unstated",
+        "author_determined": chosen["author"],
+    }
+
+
+def summarize_assembly_mismatch(info: dict | None) -> str:
+    """Report for the agent when the deposited file is not the biological unit and --assembly was not given."""
+    if not info or info["in_file"] == info["in_assembly"]:
+        return ""
+    source = "the depositor" if info["author_determined"] else "structure-analysis software"
+    if info["in_assembly"] > info["in_file"]:
+        consequence = ("the simulated system is missing part of itself: a site completed by a neighbouring "
+                       "subunit is incomplete here (in 1STP, Trp120 of the next subunit is 3.7 A from biotin), "
+                       "so a pocket can be open to the solvent on the side where the real protein has a wall")
+    else:
+        consequence = ("the deposited file holds more copies than the biological unit, so simulating it as it "
+                       "stands INVENTS an interface that does not exist in solution, and any contact or "
+                       "stability measured across that interface is an artifact of the crystal")
+    return (f"\n{ASSEMBLY_MISMATCH_TAG}: {source} declares the biological unit to be {info['label']} "
+            f"({info['in_assembly']} chain(s)), but the deposited file contains {info['in_file']} chain(s), "
+            f"and that is what is being simulated. Consequence: {consequence}. The run was NOT changed: "
+            f"rebuilding the assembly happens only when the user asks for it with --assembly. You MUST say in "
+            f"the final summary which oligomeric state was simulated, that it differs from the declared "
+            f"biological unit, and that --assembly rebuilds the declared one. Do not rebuild it yourself.")
+
+
 def build_biological_assembly(pdb_file: str, output_pdb: str) -> dict | None:
     """
     Writes the declared biological assembly: every chain of the chosen biomolecule, once per REMARK 350 BIOMT
@@ -741,8 +797,12 @@ def prepare_pdb_file_ligand(sandbox_dir: str, pdb_id: str, ph: float, ligand_nam
         assembly (bool): --assembly: rebuild the REMARK 350 biological assembly before preparing, instead of
             simulating the deposited asymmetric unit. Only the first copy keeps the ligand.
     """
-    # --assembly rewrites {pdb_id}.pdb itself, so it has to run before anything else reads that file
-    assembly_summary = apply_biological_assembly(sandbox_dir, pdb_id) if assembly else ""
+    # --assembly rewrites {pdb_id}.pdb itself, so it has to run before anything else reads that file. Without
+    # the flag the deposited file is simulated as it stands, and the only thing DynaMate owes the user is to
+    # say so when that is not the biological unit: the run finishes either way and the numbers look plausible,
+    # which is what makes an unnoticed mismatch expensive.
+    assembly_summary = (apply_biological_assembly(sandbox_dir, pdb_id) if assembly else
+                        summarize_assembly_mismatch(find_biological_assembly(f"{sandbox_dir}/{pdb_id}.pdb")))
 
     # Engineered mutations (SEQADV): kept by default; with --mutation the user chooses which ones to revert
     lig = ligand_name if ligand_name not in (None, "XXX", "None", "None_h") else None
@@ -1195,6 +1255,7 @@ def split_residues_at_breaks(residues, max_bond: float = constants.MAX_PEPTIDE_B
 METAL_KEPT_TAG = "NOTE: METAL IONS KEPT"
 NONSTANDARD_TAG = "NOTE: NONSTANDARD RESIDUES SUBSTITUTED"
 ASSEMBLY_TAG = "NOTE: BIOLOGICAL ASSEMBLY REBUILT"
+ASSEMBLY_MISMATCH_TAG = "WARNING: ASYMMETRIC UNIT IS NOT THE BIOLOGICAL UNIT"
 HETEROGEN_COVALENT_TAG = "WARNING: COVALENT HETEROGENS REMOVED"
 HETEROGEN_REMOVED_TAG = "NOTE: HETEROGENS REMOVED"
 

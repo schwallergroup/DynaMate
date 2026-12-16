@@ -12,7 +12,7 @@ from src.tools import tool_schema
 from src.constants import MAX_ITERATIONS
 from src.tools.replicas import replica_dirs
 from src.tools.pdb_tools import (UNCAPPED_WARNING_TAG, METAL_WARNING_TAG, METAL_KEPT_TAG, NONSTANDARD_TAG,
-                                 HETEROGEN_COVALENT_TAG)
+                                 HETEROGEN_COVALENT_TAG, ASSEMBLY_MISMATCH_TAG)
 from src.tools.tags import CONSTRUCT_TAG
 
 litellm.drop_params = True 
@@ -95,6 +95,7 @@ class MDAgent(BaseAgent):
         self.metal_note = None
         self.nonstandard_note = None
         self.construct_tag_note = None
+        self.assembly_warning = None
         self.heterogen_warning = None
         # final summary of the run (incl. scientific choices such as protonation states), passed to the AnalysisAgent
         self.final_summary = ""
@@ -240,6 +241,7 @@ class MDAgent(BaseAgent):
         self.metal_note = None
         self.nonstandard_note = None
         self.construct_tag_note = None
+        self.assembly_warning = None
         self.heterogen_warning = None
 
     def _validate_and_setup(self) -> bool:
@@ -306,7 +308,7 @@ class MDAgent(BaseAgent):
     def pipeline_warnings(self) -> list[str]:
         """Warnings that must reach the user whatever the agent writes in its summary."""
         return [w for w in (self.capping_warning, self.metal_warning, self.metal_note, self.nonstandard_note,
-                            self.construct_tag_note, self.heterogen_warning) if w]
+                            self.construct_tag_note, self.assembly_warning, self.heterogen_warning) if w]
 
     def _process_tool_results(self, name, exec_result, remaining_steps):
         # The last successful protonation decides whether the simulated protein is capped
@@ -348,6 +350,14 @@ class MDAgent(BaseAgent):
                                        "and end at the native termini of the protein: "
                                        + " ".join(detail.split()).lstrip(": "))
             print(f"\n[Note] {self.construct_tag_note}")
+
+        # The deposited file is not the biological unit declared in REMARK 350, and --assembly was not given:
+        # the oligomeric state that was simulated is not the one the depositor says the protein has
+        if name == "prepare_pdb_file_ligand" and exec_result["ok"] and ASSEMBLY_MISMATCH_TAG in exec_result["output"]:
+            detail = exec_result["output"].split(ASSEMBLY_MISMATCH_TAG, 1)[1].split("The run was NOT changed", 1)[0]
+            self.assembly_warning = ("The simulated oligomeric state is NOT the declared biological unit "
+                                     "(--assembly rebuilds it): " + " ".join(detail.split()).lstrip(": "))
+            print(f"\n[Warning] {self.assembly_warning}")
 
         # A heterogen covalently bonded to the protein (an N-linked glycan, a lipid anchor) was deleted with the
         # crystallisation additives: the simulated molecule is not the one in the crystal
