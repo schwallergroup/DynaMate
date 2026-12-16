@@ -4,6 +4,8 @@ from pathlib import Path
 from pdbfixer import PDBFixer
 from pdbfixer.pdbfixer import proteinResidues
 from src.tools.mutations import apply_mutations, decide_mutations, mutation_label
+from src.tools.tags import (CONSTRUCT_TAG, analyse_construct_tags, drop_tag_residues, summarize_construct_tags,
+                            trim_sequence)
 from openmm.app import PDBFile
 from openmm import unit
 from Bio.PDB import PDBList
@@ -365,6 +367,11 @@ def fix_pdb_file(input_pdb: str, fixed_pdb: str, mutations: list[dict] | None = 
     # Identify missing residues on the crystal sequence (SEQRES): after a mutation the sequences would no longer match
     # and PDBFixer would silently skip the chain
     fixer.findMissingResidues()
+
+    # The SEQRES sequence is that of the construct: the unresolved residues of the expression tag are in it and
+    # would be rebuilt like any missing residue, which invents a non-native tail and moves the charged terminus
+    # onto it. They are taken out of the rebuilding here (src/tools/tags.py), before the atoms are added.
+    drop_tag_residues(fixer, analyse_construct_tags(input_pdb))
 
     # Revert the chosen engineered mutations (before looking for missing atoms, so that the side chains are rebuilt).
     # The number of residues does not change, so the missing residues found above stay valid.
@@ -763,6 +770,9 @@ def prepare_pdb_file_ligand(sandbox_dir: str, pdb_id: str, ph: float, ligand_nam
         mutations=mutations_to_revert, ligand_name=lig)
     nonstandard_summary = summarize_nonstandard_residues(substitutions)
     heterogen_summary = summarize_removed_heterogens(removed_heterogens)
+    # Construct residues (SEQADV expression tags, cloning artifacts, initiating methionines, linkers): the
+    # unresolved ones were left out of the rebuilding by fix_pdb_file, the others are reported as kept
+    tag_summary = summarize_construct_tags(analyse_construct_tags(f"{sandbox_dir}/{pdb_id}.pdb"))
 
     # Prepare PDB
     with (
@@ -789,7 +799,7 @@ def prepare_pdb_file_ligand(sandbox_dir: str, pdb_id: str, ph: float, ligand_nam
 
         if num_ligands == 0:
             logger.info(f"Ligand {ligand_name} not found in PDB file {sandbox_dir}/{pdb_id}.pdb. You can either proceed without a ligand, check the ligand name provided or check the PDB file.")
-            return f"Ligand {ligand_name} not found in PDB file {sandbox_dir}/{pdb_id}.pdb. You can either proceed without a ligand, check the ligand name provided or check the PDB file.\n{assembly_summary}{mutation_summary}{metal_summary}{heterogen_summary}"
+            return f"Ligand {ligand_name} not found in PDB file {sandbox_dir}/{pdb_id}.pdb. You can either proceed without a ligand, check the ligand name provided or check the PDB file.\n{assembly_summary}{mutation_summary}{metal_summary}{heterogen_summary}{tag_summary}"
 
         # CASE 1: only one ligand
         if num_ligands == 1:
@@ -848,12 +858,12 @@ def prepare_pdb_file_ligand(sandbox_dir: str, pdb_id: str, ph: float, ligand_nam
             message = f"Successfully Prepared PDB structure with a ligand and saved the extracted protein PDB file to {sandbox_dir}/{pdb_id}_prepared.pdb and the protonated ligand to {sandbox_dir}/{ligand_name}_h.sdf and {sandbox_dir}/{ligand_name}_h.pdb. Ligand was protonated at pH={ph} and atom names were cleaned (renumbered). The protonation decision is logged in {ligand_name}_h_protonation.json.\n{protonation_report}"
         else:
             message = f"Successfully Prepared PDB structure with {num_ligands} ligands and saved the extracted protein PDB file to {sandbox_dir}/{pdb_id}_prepared.pdb and the {num_ligands} protonated ligand PDB files to {sandbox_dir}/{list_protonated_files}. This list of {num_ligands} protonated files: {list_protonated_files} is IMPORTANT and should be the input parameter for future functions. Ligands were protonated at pH={ph} (.sdf and .pdb files) and atom names were cleaned (renumbered). Only the first ligand is simulated, its protonation decision is logged in {Path(list_protonated_files[0]).stem}_protonation.json.\n{protonation_report}"
-        message += f"\n{assembly_summary}{mutation_summary}{metal_summary}{nonstandard_summary}{heterogen_summary}"
+        message += f"\n{assembly_summary}{mutation_summary}{metal_summary}{nonstandard_summary}{heterogen_summary}{tag_summary}"
         logger.info(message)
         return message
 
 
-    return f"Successfully Prepared PDB structure without a ligand and saved the extracted PDB file to {sandbox_dir}/{pdb_id}_prepared.pdb. The protein is not protonated yet: run add_caps and then protonate_protein.\n{assembly_summary}{mutation_summary}{metal_summary}{nonstandard_summary}{heterogen_summary}"
+    return f"Successfully Prepared PDB structure without a ligand and saved the extracted PDB file to {sandbox_dir}/{pdb_id}_prepared.pdb. The protein is not protonated yet: run add_caps and then protonate_protein.\n{assembly_summary}{mutation_summary}{metal_summary}{nonstandard_summary}{heterogen_summary}{tag_summary}"
 
 # Residue names that differ from the SEQRES name after preparation/protonation
 SEQRES_EQUIVALENT_RESNAMES = {"HID": "HIS", "HIE": "HIS", "HIP": "HIS", "HSD": "HIS", "HSE": "HIS", "HSP": "HIS",
@@ -867,6 +877,11 @@ def find_truncated_termini(pdb_file: str, chains: dict[str, list[str]], n_compar
     first (last) residues of the SEQRES sequence, e.g. when PDBFixer has rebuilt the missing terminal residues.
     Chains without SEQRES records (e.g. AlphaFold or modelled structures) are treated as truncated at both ends.
 
+    The sequence compared against is the sequence of the PROTEIN, not of the construct: the residues of the
+    expression tag that fix_pdb_file did not rebuild (src/tools/tags.py) are taken off the ends of SEQRES first.
+    Otherwise the native terminus they hid would differ from the SEQRES start (MET-PRO-ASP against GLY-HIS-MET
+    in 6QHP) and be capped with ACE, which is as wrong as the tag that was just left out.
+
     Args:
         pdb_file (str): Path of the original PDB file (with SEQRES records).
         chains (dict): {chain_id: residue names of the chain in the structure to cap}.
@@ -874,6 +889,7 @@ def find_truncated_termini(pdb_file: str, chains: dict[str, list[str]], n_compar
     Returns:
         {chain_id: (n_terminus_truncated, c_terminus_truncated)}
     """
+    tags = analyse_construct_tags(pdb_file)
     seqres = {sequence.chainId: sequence.residues for sequence in PDBFixer(filename=pdb_file).sequences}
 
     truncated = {}
@@ -883,14 +899,24 @@ def find_truncated_termini(pdb_file: str, chains: dict[str, list[str]], n_compar
             truncated[chain_id] = (True, True)
             continue
         observed = [SEQRES_EQUIVALENT_RESNAMES.get(name, name) for name in resnames]
-        reference = [SEQRES_EQUIVALENT_RESNAMES.get(name, name) for name in seqres[chain_id]]
-        n = min(n_compare, len(observed), len(reference))
-        n_truncated = observed[:n] != reference[:n]
-        c_truncated = observed[-n:] != reference[-n:]
+        # The chain is compared with the sequence of the protein (SEQRES without the construct tag, which
+        # fix_pdb_file does not rebuild) AND with the deposited SEQRES: an end that matches either one is a real
+        # end. Keeping both means the two steps cannot contradict each other - should a tag be modelled after all
+        # (drop_tag_residues refuses a record it cannot place and says so), its terminus is still recognised.
+        references = {tuple(seqres[chain_id]), tuple(trim_sequence(seqres[chain_id], tags.get(chain_id)))}
+        protein = trim_sequence(seqres[chain_id], tags.get(chain_id))
+        n_truncated, c_truncated, n = True, True, min(n_compare, len(observed), len(protein))
+        for candidate in references:
+            reference = [SEQRES_EQUIVALENT_RESNAMES.get(name, name) for name in candidate]
+            length = min(n_compare, len(observed), len(reference))
+            if not length:
+                continue
+            n_truncated &= observed[:length] != reference[:length]
+            c_truncated &= observed[-length:] != reference[-length:]
         if n_truncated:
-            logger.info(f"Chain {chain_id}: N-terminus {'-'.join(resnames[:n])} differs from the SEQRES start {'-'.join(seqres[chain_id][:n])}, it will be capped with ACE")
+            logger.info(f"Chain {chain_id}: N-terminus {'-'.join(resnames[:n])} differs from the start of the protein sequence {'-'.join(protein[:n])} (SEQRES without the construct tag), it will be capped with ACE")
         if c_truncated:
-            logger.info(f"Chain {chain_id}: C-terminus {'-'.join(resnames[-n:])} differs from the SEQRES end {'-'.join(seqres[chain_id][-n:])}, it will be capped with NME")
+            logger.info(f"Chain {chain_id}: C-terminus {'-'.join(resnames[-n:])} differs from the end of the protein sequence {'-'.join(protein[-n:])} (SEQRES without the construct tag), it will be capped with NME")
         truncated[chain_id] = (n_truncated, c_truncated)
 
     return truncated

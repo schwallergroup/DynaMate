@@ -49,7 +49,7 @@ class CommandLineArgs:
     "Local PDB file simulated instead of downloading --pdb-id from the RCSB, e.g. a prepared or docked protein-ligand complex. It is copied to the run directory as <pdb-id>.pdb; --pdb-id defaults to the file name (upper case). Without SEQRES records every chain end is capped with ACE/NME and missing residues cannot be rebuilt: give --sequence as well."
 
     sequence: Path | None = None
-    "FASTA file with the full sequence of each protein chain of --pdb-file, one record per chain, named after it (>H, >L, ...) or given in the order of the chains. The residues are renumbered by their position in the sequence and SEQRES records are written, so that missing residues (an unmodelled loop) are rebuilt and the real chain termini are left charged instead of capped. Only needed for a file without SEQRES records."
+    "FASTA file with the full sequence of each protein chain of --pdb-file, one record per chain, named after it (>H, >L, ...) or given in the order of the chains. The residues are renumbered by their position in the sequence and SEQRES records are written, so that missing residues (an unmodelled loop) are rebuilt and the real chain termini are left charged instead of capped. Give the sequence of the PROTEIN, not of the expression construct: every residue of the FASTA that the structure does not contain is rebuilt, so an expression tag left in it is modelled as a non-native tail (a deposited structure says which residues are tags in its SEQADV records, a FASTA does not). Only needed for a file without SEQRES records."
 
     ligand: str | None = None
     "Ligand ID (optional; defaults to no ligand)."
