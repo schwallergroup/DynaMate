@@ -162,7 +162,7 @@ def _run_pipeline(config: CommandLineArgs, sandbox_dir: Path, root_logger, agent
     # --sequence: write the SEQRES records and the sequence numbering before any agent reads the structure
     if config.sequence is not None:
         try:
-            root_logger.info(apply_sequence(str(sandbox_dir / f"{pdb_id}.pdb"), str(config.sequence)))
+            root_logger.info(apply_sequence(str(sandbox_dir / f"{config.pdb_id}.pdb"), str(config.sequence)))
         except ValueError as e:
             raise SystemExit(f"--sequence could not be applied: {e}")
     if config.no_prompt:
@@ -184,7 +184,7 @@ def _run_pipeline(config: CommandLineArgs, sandbox_dir: Path, root_logger, agent
         model_name=config.model,
         temperature=constants.TEMPERATURE,
         sandbox_dir=sandbox_dir,
-        pdb_id=Path(pdb_file_path).stem,
+        pdb_id=config.pdb_id,
         ligand_name=config.ligand,
         md_temp=config.temp,
         md_duration=config.duration,

@@ -148,12 +148,15 @@ class BaseAgent(ABC):
         # Summarize
         summary_response = completion(
             model=self.model_name,
-            temperature=0.1,
+            temperature=None if self.model_name.startswith("openai/") else 0.1,
+            supports_system_message=self.model_supports_system_messages,
             messages=[
                 {"role": "system", "content": "Summarize the conversation concisely but fully."},
                 {"role": "user", "content": history_text}
             ],
             max_tokens=constants.SUMMARY_OUTPUT_TOKENS,
+            reasoning_effort="low",
+            allowed_openai_params=["reasoning_effort"],
         )
         self._record_usage(summary_response)
 
@@ -253,10 +256,12 @@ class BaseAgent(ABC):
 
         response = completion(
             model=self.model_name,
-            temperature=self.temperature,
+            temperature=None if self.model_name.startswith("openai/") else self.temperature,
             supports_system_message=self.model_supports_system_messages,
             messages=messages,
-            # web_search_options={"search_context_size": "medium"},
+            reasoning_effort="medium",
+            allowed_openai_params=["reasoning_effort"],
+            web_search_options={"search_context_size": "medium"},
             tools=self.tool_schemas,
             tool_choice="auto",
         )

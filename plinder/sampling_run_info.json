@@ -10,6 +10,10 @@
   "diversity_pli_cluster": "pli_qcov__50__ligand__directed_set_cover",
   "shared_entries_between_arms": "allowed",
   "max_seqres_residues": 2000,
+  "min_chain_residues": 30,
+  "min_chain_residues_rule": "every protein chain of the system must be longer than this",
+  "max_protein_chains": 4,
+  "protein_only_arm": "any PLINDER biounit of protein chains; ligand not passed to DynaMate (not apo-only)",
   "seqres_residues_counted_on": "deposited file",
   "allowed_metal_ions": [
     "BA",

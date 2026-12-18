@@ -1,101 +1,101 @@
-entry_pdb_id,biounit_id,n_protein,n_other_polymer,any_holo,n_ligand_contacts,n_ion_contacts,n_artifact_contacts,n_unresolved,protein_length,chain_instances,entry_determination_method,entry_resolution,entry_pass_validation_criteria,entry_oligomeric_state,entry_release_date,seqres_residues_deposited,seqres_residues_assembly,metal_elements,protein_chains,system_id,struct_cluster,seq_cluster,in_struct_table,cluster_size,inclusion_prob
-1eoe,1,1,0,False,0,0,0,0.0,100,"['1.A', '1.B']",X-RAY DIFFRACTION,1.704,True,monomeric,2000-05-02,100,100,[],['A'],1eoe__1,7wf4_D,1qdv_A,True,1,0.04975124378109453
-9z70,1,1,0,False,0,0,0,0.0,104,"['1.A', '1.B']",X-RAY DIFFRACTION,1.73,True,monomeric,2026-01-07,104,104,[],['A'],9z70__1,1mil_A,4qsy_A,True,1,0.04975124378109453
-4acj,1,1,0,False,0,0,0,0.0,167,"['1.A', '1.B']",X-RAY DIFFRACTION,0.97,True,monomeric,2012-02-08,167,167,[],['A'],4acj__1,8ar6_B,4acj_A,True,1,0.04975124378109453
-1tal,1,1,0,False,0,0,4,0.0,198,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F']",X-RAY DIFFRACTION,1.5,True,monomeric,1997-04-01,198,198,[],['A'],1tal__1,2alp_A,5mrt_B,True,10,0.004975124378109453
-4pmx,1,1,0,False,0,1,0,0.0,306,"['1.A', '1.B', '1.C']",X-RAY DIFFRACTION,1.304,True,monomeric,2014-10-08,306,306,['CA'],['A'],4pmx__1,4pmz_B,4pmy_A,True,1,0.04975124378109453
-7w3w,1,1,0,False,0,0,0,0.0,309,"['1.A', '1.B']",X-RAY DIFFRACTION,1.858,True,monomeric,2021-12-15,309,309,[],['A'],7w3w__1,7w3w_A,7w3w_A,True,1,0.04975124378109453
-9cx4,1,1,0,False,0,0,0,0.0,328,"['1.A', '1.C']",X-RAY DIFFRACTION,2.78,True,monomeric,2024-10-16,656,328,[],['A'],9cx4__1,2qdf_A,9cx4_B,True,1,0.04975124378109453
-7ejg,1,1,0,False,0,1,2,0.0,237,"['1.A', '1.B', '1.C', '1.D', '1.E']",X-RAY DIFFRACTION,1.68,True,monomeric,2022-04-06,237,237,[],['A'],7ejg__1,3mpl_A,7ejg_A,True,1,0.04975124378109453
-8v4w,1,1,0,False,0,0,1,0.0,207,"['1.A', '1.B', '1.C']",X-RAY DIFFRACTION,1.4,True,monomeric,2025-01-08,207,207,[],['A'],8v4w__1,8v4w_A,8v4w_A,True,1,0.04975124378109453
-9ifr,1,1,0,False,0,0,1,0.0,123,"['1.A', '1.B', '1.C']",X-RAY DIFFRACTION,1.77,True,monomeric,2025-11-26,123,123,[],['A'],9ifr__1,9ifr_A,9ifr_A,True,1,0.04975124378109453
-2zk9,1,1,0,False,0,1,1,0.0,185,"['1.A', '1.B', '1.C', '1.D']",X-RAY DIFFRACTION,1.15,True,monomeric,2009-03-17,185,185,['NA'],['A'],2zk9__1,2zk9_A,2zk9_A,True,1,0.04975124378109453
-4i65,1,1,0,False,0,0,0,0.0,136,"['1.A', '1.B']",X-RAY DIFFRACTION,1.61,True,monomeric,2013-03-20,136,136,[],['A'],4i65__1,1eqv_A,2ey5_A,True,2,0.024875621890547265
-2wbx,1,1,0,False,0,1,0,0.0,102,"['1.A', '1.B', '1.C']",X-RAY DIFFRACTION,1.5,True,monomeric,2010-04-21,102,102,['CA'],['A'],2wbx__1,2wbx_A,2wbx_A,True,1,0.04975124378109453
-5e10,1,1,0,False,0,0,0,0.0,133,"['1.A', '1.B']",X-RAY DIFFRACTION,1.801,True,monomeric,2016-09-14,133,133,[],['A'],5e10__1,5e10_A,5e10_A,True,1,0.04975124378109453
-5mrr,1,1,0,False,0,4,2,0.0,199,"['1.A', '1.E', '1.EA', '1.F', '1.G', '1.H', '1.I', '1.J']",X-RAY DIFFRACTION,1.35,True,monomeric,2018-01-17,796,199,['NA'],['A'],5mrr__1,5mrs_A,5mrt_B,True,1,0.04975124378109453
-6i8x,1,1,0,False,0,0,10,0.0,149,"['1.A', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H', '1.I', '1.J', '1.K', '1.L', '1.O']",X-RAY DIFFRACTION,2.3,True,monomeric,2019-07-17,298,149,[],['A'],6i8x__1,6i9f_A,6i8x_B,True,1,0.04975124378109453
-2iay,1,1,0,False,0,1,1,0.0,114,"['1.A', '1.B', '1.C', '1.D']",X-RAY DIFFRACTION,1.2,True,monomeric,2006-10-10,114,114,[],['A'],2iay__1,2iay_A,2iay_A,True,1,0.04975124378109453
-3e4g,1,1,0,False,0,1,1,0.0,176,"['1.A', '1.B', '1.C', '1.D']",X-RAY DIFFRACTION,0.96,True,monomeric,2008-08-26,176,176,['MG'],['A'],3e4g__1,3dze_A,3dze_A,True,1,0.04975124378109453
-6fj7,1,1,0,False,0,0,2,0.0,80,"['1.A', '1.B', '1.C', '1.D']",X-RAY DIFFRACTION,1.05,True,monomeric,2018-07-25,80,80,[],['A'],6fj7__1,6fnn_D,5zew_A,True,1,0.04975124378109453
-6y8q,1,1,0,False,0,0,1,0.0,195,"['1.A', '1.E', '1.J']",X-RAY DIFFRACTION,1.83,True,monomeric,2020-12-16,780,195,[],['A'],6y8q__1,6y8q_D,6y8q_A,True,1,0.04975124378109453
-4kgt,1,1,0,False,0,0,0,0.0,55,"['1.A', '1.C']",X-RAY DIFFRACTION,2.0,True,monomeric,2013-09-04,110,55,[],['A'],4kgt__1,4kgt_A,1gb1_A,True,1,0.04975124378109453
-1fob,1,1,0,False,0,1,0,0.0,334,"['1.A', '1.B', '1.C']",X-RAY DIFFRACTION,1.8,True,monomeric,2003-06-03,334,334,['CA'],['A'],1fob__1,6q3r_A,1hjs_A,True,1,0.04975124378109453
-6cdx,1,1,0,False,0,0,0,0.0,37,"['1.A', '1.C']",X-RAY DIFFRACTION,1.0,True,monomeric,2019-08-14,74,37,[],['A'],6cdx__1,6cdx_B,2n8b_A,True,1,0.04975124378109453
-8vpd,1,1,0,False,0,0,1,0.0,13,"['1.A', '1.B', '1.C']",X-RAY DIFFRACTION,1.2,True,monomeric,2024-08-07,13,13,[],['A'],8vpd__1,8vpd_A,8vpd_A,True,1,0.04975124378109453
-3lpw,1,1,0,False,0,0,2,0.0,197,"['1.A', '1.C', '1.D', '1.F']",X-RAY DIFFRACTION,1.65,True,monomeric,2010-09-08,394,197,[],['A'],3lpw__1,3lpw_B,3lpw_B,True,1,0.04975124378109453
-1tki,1,1,0,False,0,0,0,0.0,321,"['1.A', '1.C']",X-RAY DIFFRACTION,2.0,True,monomeric,1999-06-08,642,321,[],['A'],1tki__1,1tki_A,1tki_B,True,1,0.04975124378109453
-1d5a,1,1,0,False,0,2,9,0.0,733,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H', '1.I', '1.J', '1.K', '1.L', '1.M']",X-RAY DIFFRACTION,2.4,True,monomeric,2000-03-24,733,733,['MG'],['A'],1d5a__1,4k8x_A,9oay_A,True,1,0.04975124378109453
-3i2y,1,1,0,False,0,1,0,0.0,279,"['1.A', '1.B', '1.C']",X-RAY DIFFRACTION,0.995,True,monomeric,2010-06-09,279,279,['CA'],['A'],3i2y__1,5z6o_A,8c4x_A,True,125,0.00039800995024875626
-1prw,1,1,0,False,0,4,0,0.0,149,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F']",X-RAY DIFFRACTION,1.7,True,monomeric,2003-10-10,149,149,['CA'],['A'],1prw__1,1prw_A,1vrk_A,True,1,0.04975124378109453
-6li5,1,1,0,False,0,0,0,0.0,323,"['1.A', '1.C']",X-RAY DIFFRACTION,1.82,True,monomeric,2020-09-16,646,323,[],['A'],6li5__1,6bnc_A,6li5_B,True,1,0.04975124378109453
-2ahf,1,1,0,False,0,0,0,0.0,377,"['1.A', '1.C']",X-RAY DIFFRACTION,1.52,True,monomeric,2006-08-15,754,377,[],['A'],2ahf__1,2zzr_A,1vd5_A,True,4,0.012437810945273632
-4f91,1,1,0,False,0,0,0,0.0,1724,"['1.A', '1.B']",X-RAY DIFFRACTION,2.697,True,monomeric,2012-10-17,1724,1724,[],['A'],4f91__1,5dca_A,4kit_A,True,1,0.04975124378109453
-6kv2,2,1,0,False,0,0,0,0.0,191,"['1.B', '1.F']",X-RAY DIFFRACTION,2.003,True,monomeric,2020-02-19,764,191,[],['B'],6kv2__2,6kv2_B,6kv2_A,True,1,0.04975124378109453
-5cw9,1,1,0,False,0,0,0,0.0,146,['1.A'],X-RAY DIFFRACTION,3.108,True,monomeric,2015-09-23,146,146,[],['A'],5cw9__1,5cw9_A,5cw9_A,True,1,0.04975124378109453
-9dki,1,1,0,False,0,0,0,0.0,140,['1.A'],X-RAY DIFFRACTION,3.0,True,monomeric,2025-01-22,140,140,[],['A'],9dki__1,9dki_A,9dki_A,True,1,0.04975124378109453
-6kd0,1,1,0,False,0,0,0,0.0,343,"['1.A', '1.B']",X-RAY DIFFRACTION,1.8,True,monomeric,2020-06-24,343,343,[],['A'],6kd0__1,6kd0_A,6kd0_A,True,1,0.04975124378109453
-1lln,1,1,0,False,0,0,0,0.0,262,"['1.A', '1.B']",X-RAY DIFFRACTION,1.6,True,monomeric,2003-06-17,262,262,[],['A'],1lln__1,1lln_A,1d6a_A,True,3,0.01658374792703151
-6yhy,1,1,0,False,0,0,0,0.0,59,"['1.A', '1.C']",X-RAY DIFFRACTION,1.55,True,monomeric,2021-04-14,118,59,[],['A'],6yhy__1,6q6c_A,6yht_A,True,1,0.04975124378109453
-6mrs,1,1,0,False,0,0,4,0.0,77,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F']",X-RAY DIFFRACTION,1.541,True,monomeric,2019-06-12,77,77,[],['A'],6mrs__1,6mrs_A,6mrs_A,True,1,0.04975124378109453
-1ako,1,1,0,False,0,0,0,0.0,268,"['1.A', '1.B']",X-RAY DIFFRACTION,1.7,True,monomeric,1997-08-20,268,268,[],['A'],1ako__1,1ako_A,1ako_A,True,1,0.04975124378109453
-5ed7,1,1,0,False,0,6,0,0.0,252,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H']",X-RAY DIFFRACTION,2.72,True,monomeric,2016-04-20,252,252,[],['A'],5ed7__1,5ed7_A,5ed7_A,True,1,0.04975124378109453
-6bff,1,1,0,False,0,1,0,0.0,178,"['1.A', '1.C', '1.E']",X-RAY DIFFRACTION,1.7,True,monomeric,2017-11-08,356,178,['MG'],['A'],6bff__1,6bfh_A,6bff_A,True,1,0.04975124378109453
-1vcd,1,1,0,False,0,0,2,0.0,126,"['1.A', '1.C', '1.D', '1.G']",X-RAY DIFFRACTION,1.7,True,monomeric,2005-04-26,252,126,[],['A'],1vcd__1,1vcd_B,1vc8_A,True,1,0.04975124378109453
-8jn0,1,1,0,False,0,0,0,0.0,89,"['1.A', '1.B']",X-RAY DIFFRACTION,1.22826373091,True,monomeric,2023-12-13,89,89,[],['A'],8jn0__1,8jn0_A,8jn0_A,True,1,0.04975124378109453
-2xxd,1,1,0,False,0,0,3,0.0,563,"['1.A', '1.B', '1.C', '1.D', '1.E']",X-RAY DIFFRACTION,1.881,True,monomeric,2011-01-12,563,563,[],['A'],2xxd__1,3gnw_B,9ljr_A,True,1,0.04975124378109453
-3ctk,1,1,0,False,0,0,0,0.0,248,"['1.A', '1.B']",X-RAY DIFFRACTION,1.8,True,monomeric,2008-05-27,248,248,[],['A'],3ctk__1,2g5x_A,3ctk_A,True,2,0.024875621890547265
-3q4y,1,1,0,False,0,1,1,0.0,119,"['1.A', '1.B', '1.C', '1.D']",X-RAY DIFFRACTION,2.3,True,monomeric,2011-01-26,119,119,['CA'],['A'],3q4y__1,3jql_A,1m8t_A,True,3,0.01658374792703151
-6atp,1,1,0,False,0,0,3,0.0,221,"['1.A', '1.C', '1.D', '1.E', '1.F']",X-RAY DIFFRACTION,1.7,True,monomeric,2018-09-12,442,221,[],['A'],6atp__1,1vf4_A,5jcu_A,True,1,0.04975124378109453
-6nyr,1,1,0,False,0,0,4,0.0,681,"['1.A', '1.C', '1.D', '1.E', '1.F', '1.H']",X-RAY DIFFRACTION,2.431,True,monomeric,2020-08-12,1362,681,[],['A'],6nyr__1,6nyr_A,6nyr_A,True,1,0.04975124378109453
-3ox5,1,1,0,False,0,2,0,0.0,153,"['1.A', '1.G', '1.H']",X-RAY DIFFRACTION,2.9,True,monomeric,2010-12-22,918,153,['CA'],['A'],3ox5__1,3ox5_A,1vrk_A,True,2,0.024875621890547265
-8pof,1,1,0,False,0,1,1,0.0,321,"['1.A', '1.B', '1.C', '1.D']",X-RAY DIFFRACTION,1.85,True,monomeric,2023-12-27,321,321,['NA'],['A'],8pof__1,8pof_A,8pof_A,True,1,0.04975124378109453
-2pne,1,1,0,False,0,0,0,0.0,81,"['1.A', '1.B']",X-RAY DIFFRACTION,0.98,True,monomeric,2008-04-29,81,81,[],['A'],2pne__1,3bog_B,2pne_A,True,1,0.04975124378109453
-4jp6,1,1,0,False,0,0,0,0.0,122,"['1.A', '1.B']",X-RAY DIFFRACTION,1.0,True,monomeric,2013-10-02,122,122,[],['A'],4jp6__1,4jp6_A,4jp6_A,True,3,0.01658374792703151
-2rkq,1,1,0,False,0,0,0,0.0,169,"['1.A', '1.B']",X-RAY DIFFRACTION,1.5,True,monomeric,2008-03-25,169,169,[],['A'],2rkq__1,2xz4_B,2f2l_B,True,3,0.01658374792703151
-6o56,1,1,0,False,0,0,0,0.0,135,"['1.A', '1.C']",X-RAY DIFFRACTION,1.9,True,monomeric,2020-01-15,270,135,[],['A'],6o56__1,6o56_B,6o56_B,True,1,0.04975124378109453
-9jrs,1,1,0,False,0,0,0,0.0,126,"['1.A', '1.B']",X-RAY DIFFRACTION,1.46,True,monomeric,2025-10-01,126,126,[],['A'],9jrs__1,6ey6_J,26ap_A,True,1,0.04975124378109453
-4flq,1,1,0,False,0,0,10,0.0,628,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H', '1.I', '1.J', '1.K', '1.L']",X-RAY DIFFRACTION,2.5,True,monomeric,2012-10-31,628,628,[],['A'],4flq__1,9r8i_B,9isa_B,True,2,0.024875621890547265
-3o5l,1,1,0,False,0,0,1,0.0,128,"['1.A', '1.B', '1.C']",X-RAY DIFFRACTION,1.3,True,monomeric,2011-06-01,128,128,[],['A'],3o5l__1,4drn_A,7a6w_A,True,1,0.04975124378109453
-5e7h,1,1,0,False,0,2,7,0.0,260,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H', '1.I', '1.J', '1.K']",X-RAY DIFFRACTION,1.57,True,monomeric,2016-05-04,260,260,['NA'],['A'],5e7h__1,5e7h_A,5e7h_A,True,1,0.04975124378109453
-1h09,1,1,0,False,0,0,0,0.0,338,"['1.A', '1.B']",X-RAY DIFFRACTION,2.1,True,monomeric,2003-06-26,338,338,[],['A'],1h09__1,2j8f_A,1h09_A,True,1,0.04975124378109453
-3a10,1,1,0,False,0,1,3,0.0,116,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F']",X-RAY DIFFRACTION,1.63,True,monomeric,2009-10-20,116,116,['MG'],['A'],3a10__1,7lcm_A,1nxo_A,True,1,0.04975124378109453
-2qua,1,1,0,False,0,8,0,0.0,615,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H', '1.I', '1.J']",X-RAY DIFFRACTION,1.95,True,monomeric,2007-08-28,615,615,['CA'],['A'],2qua__1,2zvd_B,2z8x_A,True,1,0.04975124378109453
-4ozk,1,1,0,False,0,0,0,0.0,49,"['1.A', '1.B']",X-RAY DIFFRACTION,2.038,True,monomeric,2014-11-12,49,49,[],['A'],4ozk__1,4ozk_A,6lwy_A,True,1,0.04975124378109453
-5yo5,1,1,0,False,0,0,0,0.0,107,"['1.A', '1.I']",X-RAY DIFFRACTION,2.2,True,monomeric,2018-03-14,856,107,[],['A'],5yo5__1,5yo5_A,5yo5_A,True,1,0.04975124378109453
-5yo6,1,1,0,False,0,0,0,0.0,106,"['1.A', '1.B']",X-RAY DIFFRACTION,1.204,True,monomeric,2018-03-14,106,106,[],['A'],5yo6__1,5yo6_A,5yo6_A,True,1,0.04975124378109453
-4inx,1,1,0,False,0,0,1,0.0,140,"['1.A', '1.B', '1.C']",X-RAY DIFFRACTION,1.853,True,monomeric,2013-03-06,140,140,[],['A'],4inx__1,4inw_A,1qwv_A,True,3,0.01658374792703151
-2hyw,1,1,0,False,0,7,0,0.0,308,"['1.A', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H', '1.I', '1.Q']",X-RAY DIFFRACTION,2.1,True,monomeric,2006-09-05,616,308,['CA'],['A'],2hyw__1,4hre_A,1xjl_B,True,2,0.024875621890547265
-6etk,1,1,0,False,0,0,2,0.0,124,"['1.A', '1.B', '1.C', '1.D']",X-RAY DIFFRACTION,0.85,True,monomeric,2018-02-21,124,124,[],['A'],6etk__1,1o0o_A,1c0b_A,True,1,0.04975124378109453
-1qjv,1,1,0,False,0,1,0,0.0,342,"['1.A', '1.C', '1.E']",X-RAY DIFFRACTION,2.37,True,monomeric,2000-07-14,684,342,[],['A'],1qjv__1,2nst_A,1qjv_A,True,1,0.04975124378109453
-5hd9,1,1,0,False,0,0,0,0.0,194,"['1.A', '1.B']",X-RAY DIFFRACTION,1.941,True,monomeric,2016-03-09,194,194,[],['A'],5hd9__1,5hd9_A,5hd9_A,True,1,0.04975124378109453
-1mh3,1,1,0,False,0,0,0,0.0,421,"['1.A', '1.B']",X-RAY DIFFRACTION,2.1,True,monomeric,2002-09-18,421,421,[],['A'],1mh3__1,5z0r_B,1mh4_A,True,1,0.04975124378109453
-7f5f,1,1,0,False,0,2,0,0.0,104,"['1.A', '1.B', '1.C', '1.D']",X-RAY DIFFRACTION,1.62,True,monomeric,2022-01-19,104,104,['CA'],['A'],7f5f__1,7f5f_A,7jx6_B,True,1,0.04975124378109453
-8ru5,1,1,0,False,0,0,2,0.0,130,"['1.A', '1.B', '1.C', '1.D']",X-RAY DIFFRACTION,1.36,True,monomeric,2024-03-06,130,130,[],['A'],8ru5__1,8ru5_A,5qxi_A,True,1,0.04975124378109453
-2i5l,1,1,0,False,0,0,0,0.0,67,"['1.A', '1.B']",X-RAY DIFFRACTION,2.55,True,monomeric,2007-05-22,67,67,[],['A'],2i5l__1,3a0j_A,8xyf_B,True,3,0.01658374792703151
-3ib4,1,1,0,False,0,0,1,0.0,100,"['1.A', '1.B', '1.C']",X-RAY DIFFRACTION,1.25,True,monomeric,2010-07-21,100,100,[],['A'],3ib4__1,3ib4_A,1ce6_B,True,1,0.04975124378109453
-8x8u,1,1,0,False,0,0,0,0.0,118,"['1.A', '1.B']",X-RAY DIFFRACTION,1.6,True,monomeric,2024-12-04,118,118,[],['A'],8x8u__1,8x8u_A,6hyn_A,True,1,0.04975124378109453
-7ya8,2,1,0,False,0,0,0,0.0,243,"['1.B', '1.C']",X-RAY DIFFRACTION,3.4,True,monomeric,2023-02-08,486,243,[],['B'],7ya8__2,8gtj_B,8gtj_B,True,1,0.04975124378109453
-3s9x,1,1,0,False,0,1,0,0.0,159,"['1.A', '1.B', '1.C']",X-RAY DIFFRACTION,1.35,True,monomeric,2011-07-27,159,159,[],['A'],3s9x__1,3s9x_A,3s9x_A,True,1,0.04975124378109453
-3wkl,1,1,0,False,0,0,0,0.0,180,['1.A'],X-RAY DIFFRACTION,2.8,True,monomeric,2013-12-18,180,180,[],['A'],3wkl__1,6icc_A,6icc_A,True,1,0.04975124378109453
-3teu,1,1,0,False,0,0,1,0.0,98,"['1.A', '1.B', '1.C']",X-RAY DIFFRACTION,1.002,True,monomeric,2012-05-16,98,98,[],['A'],3teu__1,3teu_A,5dft_A,True,1,0.04975124378109453
-6wi6,1,1,0,False,0,0,0,0.0,58,"['1.A', '1.D']",X-RAY DIFFRACTION,1.8,True,monomeric,2021-01-06,116,58,[],['A'],6wi6__1,6wi6_B,6wi6_B,True,1,0.04975124378109453
-6hpa,1,1,0,False,0,0,3,0.0,273,"['1.A', '1.B', '1.C', '1.D', '1.E']",X-RAY DIFFRACTION,1.554,True,monomeric,2019-10-09,273,273,[],['A'],6hpa__1,6hpa_A,6hpa_A,True,1,0.04975124378109453
-4jgu,1,1,0,False,0,1,2,0.0,95,"['1.A', '1.C', '1.D', '1.E', '1.H']",X-RAY DIFFRACTION,1.42,True,monomeric,2014-03-05,190,95,['CA'],['A'],4jgu__1,4jgu_B,4aqo_A,True,1,0.04975124378109453
-3ch0,1,1,0,False,0,0,18,0.0,272,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H', '1.I', '1.J', '1.K', '1.L', '1.M', '1.N', '1.O', '1.P', '1.Q', '1.R', '1.S', '1.T']",X-RAY DIFFRACTION,1.5,True,monomeric,2008-03-18,272,272,[],['A'],3ch0__1,3l12_A,3ch0_A,True,1,0.04975124378109453
-5mca,1,1,0,False,0,0,1,0.0,159,"['1.A', '1.B', '1.C']",X-RAY DIFFRACTION,1.604,True,monomeric,2017-12-06,159,159,[],['A'],5mca__1,5mca_A,4x50_A,True,1,0.04975124378109453
-7y7n,1,1,0,False,0,0,0,0.0,137,"['1.A', '1.B']",X-RAY DIFFRACTION,1.764,True,monomeric,2023-07-12,137,137,[],['A'],7y7n__1,7y7n_A,7y7n_A,True,1,0.04975124378109453
-5j0f,1,1,0,False,0,0,3,0.0,114,"['1.A', '1.C', '1.D', '1.E', '1.H']",X-RAY DIFFRACTION,1.25,True,monomeric,2017-02-01,228,114,[],['A'],5j0f__1,5j0f_B,5j0f_B,True,1,0.04975124378109453
-4uyb,1,1,0,False,0,0,7,0.0,401,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H', '1.I']",X-RAY DIFFRACTION,1.5,True,monomeric,2014-09-24,401,401,[],['A'],4uyb__1,1o6u_C,4uyb_A,True,1,0.04975124378109453
-2pyq,1,1,0,False,0,0,0,0.0,114,"['1.A', '1.G']",X-RAY DIFFRACTION,1.5,True,monomeric,2007-05-29,456,114,[],['A'],2pyq__1,2pyq_A,2pyq_A,True,1,0.04975124378109453
-1tn3,1,1,0,False,0,2,2,0.0,137,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F']",X-RAY DIFFRACTION,2.0,True,monomeric,1998-05-06,137,137,['CA'],['A'],1tn3__1,3l9j_A,1rjh_A,True,1,0.04975124378109453
-1y2g,2,1,0,False,0,0,0,0.0,140,"['1.B', '1.E']",X-RAY DIFFRACTION,1.9,True,monomeric,2005-03-01,280,140,[],['B'],1y2g__2,1f47_A,1y2f_A,True,1,0.04975124378109453
-3imk,1,1,0,False,0,0,5,0.0,158,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G']",X-RAY DIFFRACTION,1.45,True,monomeric,2009-08-25,158,158,[],['A'],3imk__1,3imk_A,3imk_A,True,1,0.04975124378109453
-4wmh,1,1,0,False,0,1,0,0.0,207,"['1.A', '1.B', '1.C']",X-RAY DIFFRACTION,2.5,True,monomeric,2014-11-05,207,207,[],['A'],4wmh__1,2qpp_B,5btq_B,True,1,0.04975124378109453
-6wi5,1,1,0,False,0,0,0,0.0,90,"['1.A', '1.C']",X-RAY DIFFRACTION,1.83,True,monomeric,2020-04-22,180,90,[],['A'],6wi5__1,6wi5_B,6wi5_B,True,1,0.04975124378109453
-2pwh,1,1,0,False,0,1,0,0.0,556,"['1.A', '1.C', '1.E']",X-RAY DIFFRACTION,2.0,True,monomeric,2007-06-26,1112,556,['CA'],['A'],2pwh__1,1uok_A,5do8_A,True,3,0.01658374792703151
-4lur,1,1,0,False,0,0,5,0.0,309,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G']",X-RAY DIFFRACTION,1.9,True,monomeric,2014-12-10,309,309,[],['A'],4lur__1,7jti_F,7jti_D,True,1,0.04975124378109453
-3dmv,1,1,0,False,0,1,5,0.0,164,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H']",X-RAY DIFFRACTION,1.65,True,monomeric,2008-11-11,164,164,[],['A'],3dmv__1,5vnr_A,4pjz_B,True,2,0.024875621890547265
-5m89,2,1,0,False,0,0,0,0.0,329,"['1.B', '1.D']",X-RAY DIFFRACTION,1.605,True,monomeric,2018-03-14,658,329,[],['B'],5m89__2,5m89_B,5m89_B,True,1,0.04975124378109453
-1pmd,1,1,0,False,0,0,0,0.0,675,['1.A'],X-RAY DIFFRACTION,3.5,True,monomeric,1997-02-05,675,675,[],['A'],1pmd__1,1pyy_A,1pmd_A,True,1,0.04975124378109453
-2o6q,1,1,0,False,0,0,0,0.0,270,"['1.A', '1.B']",X-RAY DIFFRACTION,2.5,True,monomeric,2006-12-26,270,270,[],['A'],2o6q__1,2o6q_A,2o6q_A,True,1,0.04975124378109453
+entry_pdb_id,biounit_id,n_protein,n_other_polymer,any_holo,n_ligand_contacts,n_ion_contacts,n_artifact_contacts,n_unresolved,protein_length,chain_instances,entry_determination_method,entry_resolution,entry_pass_validation_criteria,entry_oligomeric_state,entry_release_date,seqres_residues_deposited,seqres_residues_assembly,metal_elements,protein_chains,system_id,struct_cluster,seq_cluster,min_chain_length,in_struct_table,cluster_size,inclusion_prob
+7xc3,1,2,0,True,0,0,0,0.0,254,"['1.A', '1.B', '1.C', '1.D']",X-RAY DIFFRACTION,1.7,True,dimeric,2022-11-23,254,254,[],"['A', 'B']",7xc3__1,7xc4_B,7xc3_B,127,True,1,0.022296544035674472
+4c6h,1,1,0,True,1,1,1,0.0,291,"['1.A', '1.B', '1.C', '1.D', '1.E']",X-RAY DIFFRACTION,1.61,True,monomeric,2014-05-14,291,291,[],['A'],4c6h__1,1mj5_A,6s97_A,291,True,6,0.003716090672612412
+4jn1,1,2,0,True,0,0,13,0.0,444,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H', '1.I', '1.J', '1.K', '1.L']",X-RAY DIFFRACTION,1.89,True,dimeric,2013-03-27,444,444,[],"['A', 'B']",4jn1__1,8dtt_A,7n3d_A,219,True,2,0.011148272017837236
+4lcy,1,1,0,True,0,2,0,0.0,274,"['1.A', '1.G', '1.H', '1.M']",X-RAY DIFFRACTION,1.6,True,monomeric,2014-06-25,766,274,['NA'],['A'],4lcy__1,2bck_A,5txs_A,274,True,3,0.007432181345224824
+4ole,1,1,0,True,0,0,6,0.0,122,"['1.A', '1.E', '1.F', '1.G', '1.H', '1.I', '1.J', '1.U']",X-RAY DIFFRACTION,2.52,True,monomeric,2014-02-19,488,122,[],['A'],4ole__1,4ole_B,4ole_A,122,True,1,0.022296544035674472
+7uge,1,1,0,True,1,0,0,0.0,116,"['1.A', '1.C', '1.F']",X-RAY DIFFRACTION,2.004,True,monomeric,2023-04-12,232,116,[],['A'],7uge__1,7uge_A,5xxh_A,116,True,1,0.022296544035674472
+2pr7,1,1,0,False,0,1,2,0.0,137,"['1.A', '1.C', '1.D', '1.E', '1.H']",X-RAY DIFFRACTION,1.44,True,monomeric,2007-05-15,274,137,['CA'],['A'],2pr7__1,2pr7_B,2pr7_B,137,True,1,0.022296544035674472
+7o4m,1,1,0,False,0,0,2,0.0,226,"['1.A', '1.B', '1.C', '1.D']",X-RAY DIFFRACTION,1.3,True,monomeric,2022-04-27,226,226,[],['A'],7o4m__1,3lec_A,3lec_A,226,True,1,0.022296544035674472
+9ayd,1,1,0,False,0,0,2,0.0,129,"['1.A', '1.C', '1.D', '1.F']",X-RAY DIFFRACTION,1.53,True,monomeric,2025-05-21,258,129,[],['A'],9ayd__1,9ayd_B,7yka_B,129,True,1,0.022296544035674472
+2iwx,1,1,0,True,1,0,0,0.0,214,"['1.A', '1.B', '1.C']",X-RAY DIFFRACTION,1.5,True,monomeric,2006-11-30,214,214,[],['A'],2iwx__1,6cjr_B,1ah6_A,214,True,3,0.007432181345224824
+3cor,1,4,0,True,2,0,2,0.0,684,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G']",X-RAY DIFFRACTION,3.1,True,tetrameric,2008-04-08,684,684,[],"['A', 'B', 'C', 'D']",3cor__1,2xz4_B,2f2l_B,171,True,33,0.0006756528495658931
+1ngy,1,2,0,True,0,0,0,0.0,429,"['1.A', '1.B', '1.C', '1.D']",X-RAY DIFFRACTION,2.2,True,dimeric,2003-02-04,429,429,[],"['A', 'B']",1ngy__1,1dqq_B,9mmv_A,213,True,4,0.005574136008918618
+2w0l,1,2,0,True,0,0,0,0.0,222,"['1.A', '1.C', '1.E', '1.G']",X-RAY DIFFRACTION,2.2,True,dimeric,2009-11-17,444,222,[],"['A', 'C']",2w0l__1,2w0l_A,8vuh_G,111,True,1,0.022296544035674472
+5e10,1,1,0,False,0,0,0,0.0,133,"['1.A', '1.B']",X-RAY DIFFRACTION,1.801,True,monomeric,2016-09-14,133,133,[],['A'],5e10__1,5e10_A,5e10_A,133,True,1,0.022296544035674472
+5lhf,2,1,0,False,0,2,0,0.0,209,"['1.B', '1.E', '1.F', '1.H']",X-RAY DIFFRACTION,1.75,True,monomeric,2016-11-09,418,209,['NA'],['B'],5lhf__2,5lhe_A,5lhe_A,209,True,2,0.011148272017837236
+6fub,1,2,0,True,0,0,0,0.0,174,"['1.A', '1.B', '1.C', '1.D']",X-RAY DIFFRACTION,1.3,True,dimeric,2018-06-13,174,174,[],"['A', 'B']",6fub__1,6fub_A,9imu_B,81,True,2,0.011148272017837236
+3b0t,1,1,0,True,1,0,1,0.0,254,"['1.A', '1.B', '1.C', '1.D']",X-RAY DIFFRACTION,1.3,True,monomeric,2011-08-10,254,254,[],['A'],3b0t__1,2har_A,5gic_A,254,True,4,0.005574136008918618
+3fe8,1,1,0,False,0,1,2,0.0,119,"['1.A', '1.B', '1.C', '1.D', '1.E']",X-RAY DIFFRACTION,1.9,True,monomeric,2009-12-01,119,119,[],['A'],3fe8__1,3cyz_A,2h8v_A,119,True,1,0.022296544035674472
+6gv5,1,1,0,False,0,0,0,0.0,126,"['1.A', '1.B']",X-RAY DIFFRACTION,1.55,True,monomeric,2019-07-03,126,126,[],['A'],6gv5__1,6gv5_A,6gv5_A,126,True,1,0.022296544035674472
+2a6s,2,1,0,False,0,0,3,0.0,84,"['1.B', '1.F', '1.G', '1.H', '1.L']",X-RAY DIFFRACTION,1.77,True,monomeric,2005-08-23,336,84,[],['B'],2a6s__2,7bwf_A,2a6q_E,84,True,1,0.022296544035674472
+6zvw,1,1,0,True,1,1,0,0.0,293,"['1.A', '1.C', '1.D', '1.I']",X-RAY DIFFRACTION,1.6,True,monomeric,2021-08-04,586,293,[],['A'],6zvw__1,4kaj_A,7oo4_A,293,True,21,0.0010617401921749748
+6mhd,1,2,0,True,2,0,6,0.0,488,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H', '1.I', '1.J']",X-RAY DIFFRACTION,2.16,True,dimeric,2019-02-20,488,488,[],"['A', 'B']",6mhd__1,6pnm_A,6pnm_A,244,True,1,0.022296544035674472
+6ctz,1,1,0,True,2,4,0,0.0,297,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H']",X-RAY DIFFRACTION,1.34,True,monomeric,2019-03-27,297,297,['MG'],['A'],6ctz__1,6ctz_A,6ctz_A,297,True,1,0.022296544035674472
+1xdp,1,2,0,True,2,4,0,0.0,1374,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H', '1.I', '1.J']",X-RAY DIFFRACTION,2.5,True,dimeric,2005-06-21,1374,1374,['MG'],"['A', 'B']",1xdp__1,9uuh_A,9uuh_A,687,True,2,0.011148272017837236
+7dhn,1,1,0,True,1,0,0,0.0,324,"['1.A', '1.B', '1.C']",X-RAY DIFFRACTION,2.38,True,monomeric,2021-11-17,324,324,[],['A'],7dhn__1,3kvw_A,2vx3_A,324,True,5,0.004459308807134894
+1ufo,1,2,0,True,0,0,0,0.0,476,"['1.A', '1.B', '1.G', '1.H']",X-RAY DIFFRACTION,1.6,True,dimeric,2003-12-03,1428,476,[],"['A', 'B']",1ufo__1,1ufo_F,1ufo_A,238,True,1,0.022296544035674472
+4jsd,1,1,0,True,1,1,0,0.0,582,"['1.A', '1.B', '1.C', '1.D']",X-RAY DIFFRACTION,2.05,True,monomeric,2013-10-09,582,582,['CA'],['A'],4jsd__1,4jso_A,4jso_A,582,True,2,0.011148272017837236
+8hwp,1,1,0,True,1,0,0,0.0,328,"['1.A', '1.B']",X-RAY DIFFRACTION,1.73,True,monomeric,2023-06-28,328,328,[],['A'],8hwp__1,5xtu_A,8hwp_A,328,True,1,0.022296544035674472
+1q77,1,2,0,True,0,0,1,0.0,276,"['1.A', '1.B', '1.C', '1.D', '1.E']",X-RAY DIFFRACTION,2.7,True,dimeric,2003-11-18,276,276,[],"['A', 'B']",1q77__1,1q77_B,1q77_B,138,True,1,0.022296544035674472
+6d2i,1,1,0,True,1,0,0,0.0,273,"['1.A', '1.C']",X-RAY DIFFRACTION,3.192,True,monomeric,2019-03-20,546,273,[],['A'],6d2i__1,6bss_A,7ax4_A,273,True,3,0.007432181345224824
+5eha,1,1,0,False,0,0,0,0.0,153,"['1.A', '1.B']",X-RAY DIFFRACTION,1.35,True,monomeric,2016-03-09,153,153,[],['A'],5eha__1,2y9w_D,2y9w_C,153,True,1,0.022296544035674472
+2wmz,1,3,0,True,0,5,10,0.0,1284,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H', '1.I', '1.J', '1.K', '1.L', '1.M', '1.N', '1.O']",X-RAY DIFFRACTION,2.9,True,trimeric,2011-01-26,1284,1284,['NA'],"['A', 'B', 'C']",2wmz__1,5bun_C,1ek9_A,428,True,3,0.007432181345224824
+3ilz,1,1,0,True,1,0,0,0.0,267,"['1.A', '1.B', '1.C']",X-RAY DIFFRACTION,1.85,True,monomeric,2010-04-28,267,267,[],['A'],3ilz__1,6kkb_A,1nuo_A,267,True,2,0.011148272017837236
+5a5o,1,1,0,True,1,0,4,0.0,130,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G']",X-RAY DIFFRACTION,2.04,True,monomeric,2015-07-22,130,130,[],['A'],5a5o__1,5a5r_A,5qxi_A,130,True,2,0.011148272017837236
+9l2w,1,4,0,True,0,0,0,0.0,189,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '2.A', '2.D']",X-RAY DIFFRACTION,1.5,True,tetrameric,2025-10-22,189,504,[],"['A', 'B', 'C']",9l2w__1,9l2w_A,9l2r_A,63,True,1,0.022296544035674472
+6if1,1,2,0,True,0,0,0,0.0,275,"['1.A', '1.D', '1.E']",X-RAY DIFFRACTION,2.466,True,dimeric,2018-11-21,550,275,[],"['A', 'D']",6if1__1,6jb6_B,6jb6_B,76,True,2,0.011148272017837236
+1l2p,1,1,0,False,0,0,0,0.0,61,"['1.A', '1.B']",X-RAY DIFFRACTION,1.55,True,monomeric,2002-06-05,61,61,[],['A'],1l2p__1,1l2p_A,1l2p_A,61,True,1,0.022296544035674472
+6gqz,1,1,0,False,0,0,0,0.0,174,"['1.A', '1.C']",X-RAY DIFFRACTION,1.4,True,monomeric,2018-08-15,348,174,[],['A'],6gqz__1,6qmu_A,1x71_A,174,True,2,0.011148272017837236
+6nyr,1,1,0,False,0,0,4,0.0,681,"['1.A', '1.C', '1.D', '1.E', '1.F', '1.H']",X-RAY DIFFRACTION,2.431,True,monomeric,2020-08-12,1362,681,[],['A'],6nyr__1,6nyr_A,6nyr_A,681,True,1,0.022296544035674472
+5gob,1,2,0,False,0,0,0,0.0,76,"['1.A', '1.C', '2.A', '2.C']",X-RAY DIFFRACTION,1.153,True,dimeric,2016-11-02,152,304,[],['A'],5gob__1,1aar_B,4k1r_B,76,True,1,0.022296544035674472
+5cw9,1,1,0,False,0,0,0,0.0,146,['1.A'],X-RAY DIFFRACTION,3.108,True,monomeric,2015-09-23,146,146,[],['A'],5cw9__1,5cw9_A,5cw9_A,146,True,1,0.022296544035674472
+1b5d,1,4,0,True,8,0,0,0.0,492,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '2.A', '2.B', '2.C', '2.D', '2.E', '2.F']",X-RAY DIFFRACTION,2.2,True,tetrameric,1999-01-13,492,984,[],"['A', 'B']",1b5d__1,6a9b_A,1b49_A,246,True,3,0.007432181345224824
+1wls,1,2,0,True,0,0,0,0.0,656,"['1.A', '1.B', '1.C', '1.D']",X-RAY DIFFRACTION,2.16,True,dimeric,2005-03-15,656,656,[],"['A', 'B']",1wls__1,1wnf_B,9ufr_A,328,True,1,0.022296544035674472
+8ju9,1,4,0,True,12,0,16,0.0,280,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '2.A', '2.B', '2.C', '2.D', '2.E', '2.F', '3.A', '3.B', '3.C', '3.D', '3.E', '3.F', '4.A', '4.B', '4.C', '4.D', '4.E', '4.F']",X-RAY DIFFRACTION,2.0,True,tetrameric,2024-01-17,280,1120,[],['A'],8ju9__1,8ju9_A,8ju9_A,280,True,1,0.022296544035674472
+7d5y,1,1,0,False,0,0,2,0.0,210,"['1.A', '1.B', '1.C', '1.D']",X-RAY DIFFRACTION,2.2,True,monomeric,2021-05-12,210,210,[],['A'],7d5y__1,3gcd_A,3fzy_B,210,True,1,0.022296544035674472
+3ffr,1,2,0,True,4,0,28,0.0,362,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H', '1.I', '1.J', '1.K', '1.L', '1.M', '1.N', '2.A', '2.B', '2.C', '2.D', '2.E', '2.F', '2.G', '2.H', '2.I', '2.J', '2.K', '2.L', '2.M', '2.N']",X-RAY DIFFRACTION,1.75,True,dimeric,2008-12-23,362,724,[],['A'],3ffr__1,2fyf_A,3ffr_A,362,True,1,0.022296544035674472
+2pd7,1,1,0,True,1,0,0,0.0,149,"['1.A', '1.C', '1.E']",X-RAY DIFFRACTION,2.0,True,monomeric,2007-06-05,298,149,[],['A'],2pd7__1,3is2_B,4wuj_A,149,True,2,0.011148272017837236
+1wm2,1,3,0,True,0,0,0,0.0,78,"['1.A', '1.B', '2.A', '2.B', '3.A', '3.B']",X-RAY DIFFRACTION,1.6,True,trimeric,2004-11-30,78,234,[],['A'],1wm2__1,1wm2_A,2rpq_A,78,True,1,0.022296544035674472
+6q22,1,3,0,True,0,0,6,0.0,34,"['1.A', '1.C', '1.D', '1.F', '2.A', '2.C', '2.D', '2.F', '3.A', '3.C', '3.D', '3.F']",X-RAY DIFFRACTION,1.599,True,trimeric,2020-04-29,68,102,[],['A'],6q22__1,6osd_A,6q22_A,34,True,3,0.007432181345224824
+3f7j,1,1,0,False,0,0,5,0.0,276,"['1.A', '1.C', '1.D', '1.E', '1.F', '1.G', '1.N']",X-RAY DIFFRACTION,1.7,True,monomeric,2008-11-25,552,276,['K'],['A'],3f7j__1,3o0k_C,1vbj_B,276,True,1,0.022296544035674472
+8oyk,1,2,0,True,0,1,0,0.0,64,"['1.A', '1.B', '1.G', '1.H', '1.I']",X-RAY DIFFRACTION,1.9,True,dimeric,2023-10-18,192,64,[],"['A', 'B']",8oyk__1,8oyk_A,8oyl_A,32,True,1,0.022296544035674472
+6jqk,1,2,0,True,0,0,0,0.0,72,"['1.A', '1.B', '1.C', '1.D']",X-RAY DIFFRACTION,1.498,True,dimeric,2020-04-08,72,72,[],"['A', 'B']",6jqk__1,3aha_A,3g7a_A,35,True,1,0.022296544035674472
+4jp6,1,1,0,False,0,0,0,0.0,122,"['1.A', '1.B']",X-RAY DIFFRACTION,1.0,True,monomeric,2013-10-02,122,122,[],['A'],4jp6__1,4jp6_A,4jp6_A,122,True,3,0.007432181345224824
+2wzo,1,2,0,True,0,0,4,0.0,146,"['1.A', '1.B', '1.C', '1.D', '2.A', '2.B', '2.C', '2.D']",X-RAY DIFFRACTION,1.6,True,dimeric,2010-05-05,146,292,[],['A'],2wzo__1,2wzo_A,2wzo_A,146,True,1,0.022296544035674472
+2pxs,1,4,0,True,0,0,0,0.0,226,"['1.A', '1.C', '2.A', '2.C', '3.A', '3.C', '4.A', '4.C']",X-RAY DIFFRACTION,2.2,True,tetrameric,2007-09-25,452,904,[],['A'],2pxs__1,6nqv_D,2pxs_A,226,True,3,0.007432181345224824
+4p3r,1,1,0,True,2,0,0,0.0,159,"['1.A', '1.B', '1.C', '1.D']",X-RAY DIFFRACTION,1.15,True,monomeric,2014-05-14,159,159,[],['A'],4p3r__1,6cxk_A,5uio_A,159,True,26,0.0008575593859874796
+8ynu,1,1,0,False,0,0,1,0.0,80,"['1.A', '1.C', '1.D']",X-RAY DIFFRACTION,1.76,True,monomeric,2025-04-09,160,80,[],['A'],8ynu__1,8x6d_E,6k5u_B,80,True,1,0.022296544035674472
+1hvy,1,2,0,True,8,0,4,0.0,576,"['1.A', '1.B', '1.E', '1.F', '1.G', '1.H', '1.I', '1.J', '1.Q', '1.R']",X-RAY DIFFRACTION,1.9,True,dimeric,2001-01-31,1152,576,[],"['A', 'B']",1hvy__1,4e28_A,1rts_A,288,True,1,0.022296544035674472
+5c5g,1,1,0,False,0,0,2,0.0,254,"['1.A', '1.B', '1.C', '1.D']",X-RAY DIFFRACTION,1.248,True,monomeric,2015-09-16,254,254,[],['A'],5c5g__1,5d6t_A,5c5g_A,254,True,1,0.022296544035674472
+5ncf,1,1,0,True,1,0,2,0.0,113,"['1.A', '1.C', '1.D', '1.E', '1.L']",X-RAY DIFFRACTION,1.4,True,monomeric,2017-06-14,226,113,[],['A'],5ncf__1,2iyb_A,1egx_A,113,True,3,0.007432181345224824
+7q6v,1,1,0,True,1,0,3,0.0,130,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F']",X-RAY DIFFRACTION,1.96,True,monomeric,2022-01-19,130,130,[],['A'],7q6v__1,7ppx_A,5qxi_A,130,True,4,0.005574136008918618
+2z35,1,2,0,True,0,0,0,0.0,223,"['1.A', '1.B', '1.C', '1.D']",X-RAY DIFFRACTION,2.2,True,dimeric,2007-10-09,223,223,[],"['A', 'B']",2z35__1,2z35_A,1ac6_B,111,True,1,0.022296544035674472
+3rnj,1,1,0,True,1,0,3,0.0,67,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G']",X-RAY DIFFRACTION,1.5,True,monomeric,2011-05-04,67,67,[],['A'],3rnj__1,4orz_A,1spk_A,67,True,1,0.022296544035674472
+5x2e,1,1,0,False,0,1,0,0.0,80,"['1.A', '1.B', '1.C']",X-RAY DIFFRACTION,1.299,True,monomeric,2017-08-30,80,80,['CA'],['A'],5x2e__1,5x2e_A,5x2e_A,80,True,1,0.022296544035674472
+5wuj,1,2,0,True,0,0,1,0.0,142,"['1.A', '1.B', '1.C', '1.D', '1.E']",X-RAY DIFFRACTION,2.3,True,dimeric,2017-12-20,142,142,[],"['A', 'B']",5wuj__1,5wuj_B,5wuj_B,37,True,1,0.022296544035674472
+4kyn,1,2,0,True,0,0,0,0.0,344,"['1.A', '1.C']",X-RAY DIFFRACTION,3.3,True,dimeric,2013-10-16,688,344,[],"['A', 'C']",4kyn__1,4ij7_A,4ij7_A,172,True,3,0.007432181345224824
+4h08,1,2,0,True,0,0,6,0.0,200,"['1.A', '1.B', '1.C', '1.D', '1.E', '2.A', '2.B', '2.C', '2.D', '2.E']",X-RAY DIFFRACTION,1.8,True,dimeric,2012-10-17,200,400,[],['A'],4h08__1,4h08_A,4h08_A,200,True,1,0.022296544035674472
+5gxf,1,2,0,True,0,2,0,0.0,660,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F']",X-RAY DIFFRACTION,2.288,True,dimeric,2017-09-20,660,660,[],"['A', 'B']",5gxf__1,1o8c_C,5gxe_B,330,True,3,0.007432181345224824
+1czk,1,1,0,True,1,0,0,0.0,169,"['1.A', '1.B', '1.C']",X-RAY DIFFRACTION,1.9,True,monomeric,2000-12-29,169,169,[],['A'],1czk__1,2mtb_A,1qhe_A,169,True,12,0.001858045336306206
+6fhp,2,2,0,True,0,0,0,0.0,404,"['1.B', '1.D', '1.F', '1.H']",X-RAY DIFFRACTION,1.703,True,dimeric,2018-09-12,808,404,[],"['B', 'D']",6fhp__2,5fzp_A,6fhp_B,62,True,1,0.022296544035674472
+5wst,1,1,0,False,0,0,0,0.0,71,"['1.A', '1.C']",X-RAY DIFFRACTION,2.1,True,monomeric,2017-06-07,142,71,[],['A'],5wst__1,5wst_A,5wst_B,71,True,1,0.022296544035674472
+7hiz,1,1,0,True,1,0,0,0.0,126,"['1.A', '1.B', '1.C']",X-RAY DIFFRACTION,1.3,True,monomeric,2025-08-20,126,126,[],['A'],7hiz__1,7hiz_A,9tav_B,126,True,1,0.022296544035674472
+3jtd,1,3,0,True,0,1,0,0.0,377,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G']",X-RAY DIFFRACTION,2.57,True,trimeric,2009-12-01,377,377,['MG'],"['A', 'B', 'C']",3jtd__1,8xo1_E,9ykn_M,65,True,1,0.022296544035674472
+2z9u,1,4,0,True,0,0,24,0.0,784,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H', '1.I', '1.J', '1.K', '1.L', '1.M', '1.N', '2.A', '2.B', '2.C', '2.D', '2.E', '2.F', '2.G', '2.H', '2.I', '2.J', '2.K', '2.L', '2.M', '2.N']",X-RAY DIFFRACTION,2.0,True,tetrameric,2007-11-06,784,1568,[],"['A', 'B']",2z9u__1,2z9w_A,2z9u_A,392,True,4,0.005574136008918618
+4hc6,1,3,0,True,0,42,6,0.0,129,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H', '1.I', '1.J', '1.K', '1.L', '1.M', '1.N', '1.O', '2.A', '2.B', '2.C', '2.D', '2.E', '2.F', '2.H', '2.I', '2.J', '2.K', '2.L', '2.M', '2.N', '2.O', '3.A', '3.B', '3.C', '3.D', '3.E', '3.F', '3.H', '3.I', '3.J', '3.K', '3.L', '3.M', '3.N', '3.O']",X-RAY DIFFRACTION,1.8,True,trimeric,2012-11-28,129,387,['NA'],['A'],4hc6__1,3h7q_A,7w58_A,129,True,2,0.011148272017837236
+1i7z,1,2,0,True,2,0,0,0.0,439,"['1.A', '1.B', '1.E', '1.G', '1.H']",X-RAY DIFFRACTION,2.3,True,dimeric,2001-08-08,878,439,[],"['A', 'B']",1i7z__1,9axn_J,7bbj_E,219,True,1,0.022296544035674472
+6dpz,1,1,0,True,1,0,0,0.0,358,"['1.A', '1.C', '1.E']",X-RAY DIFFRACTION,1.5,True,monomeric,2018-07-04,716,358,[],['A'],6dpz__1,8kem_A,1zc2_A,358,True,103,0.00021647130131722788
+9lur,1,2,0,True,2,0,0,0.0,602,"['1.A', '1.B', '1.C', '1.D']",X-RAY DIFFRACTION,3.22,True,dimeric,2026-08-26,602,602,[],"['A', 'B']",9lur__1,3syl_A,3syk_A,301,True,1,0.022296544035674472
+6ihl,1,1,0,False,0,5,0,0.0,247,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G']",X-RAY DIFFRACTION,1.573,True,monomeric,2019-08-07,247,247,['MG'],['A'],6ihl__1,6iht_A,6ihl_A,247,True,1,0.022296544035674472
+1g7v,1,1,0,True,1,0,0,0.0,284,"['1.A', '1.B', '1.C']",X-RAY DIFFRACTION,2.4,True,monomeric,2001-05-16,284,284,[],['A'],1g7v__1,3tmq_A,6bng_B,284,True,1,0.022296544035674472
+6xp8,1,1,0,False,0,0,0,0.0,217,"['1.A', '1.B']",X-RAY DIFFRACTION,1.65,True,monomeric,2021-03-17,217,217,[],['A'],6xp8__1,6xp8_A,6xp8_A,217,True,1,0.022296544035674472
+5r4w,1,1,0,True,1,0,6,0.0,130,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H', '1.I']",X-RAY DIFFRACTION,1.47,True,monomeric,2020-05-13,130,130,[],['A'],5r4w__1,6hi6_A,5qxi_A,130,True,48,0.0004645113340765515
+4i4p,1,2,0,True,0,0,4,0.0,292,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H']",X-RAY DIFFRACTION,1.279,True,dimeric,2013-04-24,292,292,[],"['A', 'B']",4i4p__1,4i4o_B,4i4s_A,146,True,9,0.002477393781741608
+4opw,1,1,0,False,0,0,4,0.0,241,"['1.A', '1.C', '1.D', '1.E', '1.F', '1.I']",X-RAY DIFFRACTION,1.75,True,monomeric,2014-04-02,482,241,[],['A'],4opw__1,3jx8_D,4opw_B,241,True,1,0.022296544035674472
+5oyl,1,2,0,True,3,3,7,0.0,456,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H', '1.I', '1.J', '1.K', '1.L', '1.M', '1.N', '1.O', '1.P']",X-RAY DIFFRACTION,2.25,True,dimeric,2018-03-21,456,456,['CA'],"['A', 'B']",5oyl__1,5mdm_A,5i2m_A,46,True,1,0.022296544035674472
+2gcy,1,2,0,True,0,0,5,0.0,434,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H']",X-RAY DIFFRACTION,2.5,True,dimeric,2007-03-27,434,434,[],"['A', 'B']",2gcy__1,7z2m_F,8as0_B,216,True,1,0.022296544035674472
+5jda,1,1,0,True,1,6,11,0.0,359,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H', '1.I', '1.J', '1.K', '1.L', '1.M', '1.N', '1.O', '1.P', '1.Q', '1.R', '1.S', '1.T']",X-RAY DIFFRACTION,1.401,True,monomeric,2016-05-18,359,359,"['MG', 'NA']",['A'],5jda__1,5jda_A,5jda_A,359,True,1,0.022296544035674472
+9tls,1,1,0,False,0,0,3,0.0,78,"['1.A', '1.D', '1.E', '1.F', '1.I']",X-RAY DIFFRACTION,1.45,True,monomeric,2026-08-19,234,78,[],['A'],9tls__1,9tls_A,9tlu_D,78,True,1,0.022296544035674472
+2oxk,1,4,0,True,0,0,24,0.0,34,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '2.A', '2.B', '2.C', '2.D', '2.E', '2.F', '2.G', '3.A', '3.B', '3.C', '3.D', '3.E', '3.F', '3.G', '4.A', '4.B', '4.C', '4.D', '4.E', '4.F', '4.G']",X-RAY DIFFRACTION,2.0,True,tetrameric,2007-03-27,34,136,[],['A'],2oxk__1,2oxk_A,1gcl_A,34,True,1,0.022296544035674472
+4boj,3,1,0,True,1,0,0,0.0,344,"['1.C', '1.F', '1.I']",X-RAY DIFFRACTION,1.379,True,monomeric,2014-05-28,1032,344,[],['C'],4boj__3,3k7x_A,4bok_A,344,True,1,0.022296544035674472
+1dus,1,1,0,False,0,0,0,0.0,194,"['1.A', '1.B']",X-RAY DIFFRACTION,1.8,True,monomeric,2000-07-19,194,194,[],['A'],1dus__1,1dus_A,1dus_A,194,True,1,0.022296544035674472
+5lr1,1,1,0,True,1,0,0,0.0,208,"['1.A', '1.B', '1.C']",X-RAY DIFFRACTION,1.44,True,monomeric,2017-08-23,208,208,[],['A'],5lr1__1,3hyz_A,2bsm_A,208,True,23,0.0009694149580728031
+2q1e,1,2,0,True,0,0,0,0.0,218,"['1.A', '1.B', '1.E', '1.F', '1.G']",X-RAY DIFFRACTION,2.55,True,dimeric,2008-04-08,436,218,[],"['A', 'B']",2q1e__1,2q1e_A,2q20_A,109,True,1,0.022296544035674472
+1lk7,1,4,0,True,8,24,0,0.0,916,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H', '1.I', '1.J', '1.K', '1.L', '1.M', '1.N', '1.O', '1.P', '1.Q', '1.R', '1.S', '1.T', '1.U', '1.V', '1.W', '1.X']",X-RAY DIFFRACTION,2.0,True,tetrameric,2002-07-03,916,916,['NA'],"['A', 'B', 'C', 'D']",1lk7__1,6zxt_A,1ks2_A,229,True,2,0.011148272017837236
+1ij9,1,1,0,False,0,0,0,0.0,196,"['1.A', '1.B']",X-RAY DIFFRACTION,3.0,True,monomeric,2001-05-02,196,196,[],['A'],1ij9__1,1vca_A,1vsc_B,196,True,1,0.022296544035674472
+7kcg,1,1,0,False,0,0,3,0.0,143,"['1.A', '1.B', '1.C', '1.D', '1.E']",X-RAY DIFFRACTION,1.87,True,monomeric,2021-06-02,143,143,[],['A'],7kcg__1,7kc8_D,7kcg_A,143,True,1,0.022296544035674472
+2ygs,1,1,0,False,0,0,0,0.0,92,"['1.A', '1.B']",X-RAY DIFFRACTION,1.6,True,monomeric,2000-04-19,92,92,[],['A'],2ygs__1,5wvc_A,2ygs_A,92,True,1,0.022296544035674472
+3hxv,1,1,0,True,1,0,5,0.0,441,"['1.A', '1.B', '1.C', '1.D', '1.E', '1.F', '1.G', '1.H']",X-RAY DIFFRACTION,1.93,True,monomeric,2009-12-15,441,441,[],['A'],3hxv__1,5knn_B,9jc7_A,441,True,6,0.003716090672612412
+4nqg,1,1,0,True,1,0,0,0.0,197,"['1.A', '1.C', '1.E']",X-RAY DIFFRACTION,1.301,True,monomeric,2014-11-26,394,197,[],['A'],4nqg__1,1qv1_A,1sl8_A,197,True,4,0.005574136008918618
+2nls,1,1,0,False,0,0,0,0.0,36,"['1.A', '1.B']",X-RAY DIFFRACTION,0.98,True,monomeric,2006-10-31,36,36,[],['A'],2nls__1,2nls_A,1e4s_A,36,True,1,0.022296544035674472

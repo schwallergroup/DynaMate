@@ -59,7 +59,7 @@ class PrepAgent(BaseAgent):
         self.user_temp = None
         self.agent_plan = ""
 
-        self.logger.info(f"PrepAgent initialized.")
+        self.logger.info("PrepAgent initialized.")
 
     def setup_tools(self):
         self.tool_schemas = tool_schema.create_tool_schema_prep(self.sandbox_dir)
